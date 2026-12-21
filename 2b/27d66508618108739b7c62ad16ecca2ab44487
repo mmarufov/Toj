@@ -1,0 +1,21 @@
+.github/workflows/ci.yml
+  s_2bb83db263f230::t_55c7803ba2f658 154-157
+README.md
+  s_2bb83db263f230::t_55c7803ba2f658 239-240
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2b27d66508618108739b7c62ad16ecca2ab44487",
+  "prompts": {},
+  "sessions": {
+    "s_2bb83db263f230": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29585-7371-7631-a028-870e5b2fb013",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Muhammadjon Marufov <marufov254@gmail.com>"
+    }
+  }
+}
