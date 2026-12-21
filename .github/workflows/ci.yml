@@ -151,7 +151,10 @@ jobs:
       - name: Install CocoaPods dependencies
         run: |
           test -d "${DEVELOPER_DIR}"
-          pod install --deployment
+          # Hosted runners can update CocoaPods independently. Only its version
+          # stamp may change. Fail on any change to the actual locked graph.
+          pod install
+          git diff --exit-code -I '^COCOAPODS: [0-9]+\.[0-9]+\.[0-9]+$' HEAD -- Podfile.lock
       - name: Verify search artifacts match the locked SQLCipher
         env:
           # A pull request diffs against its base SHA; a push against the commit it replaced.

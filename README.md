@@ -236,7 +236,8 @@ git clone https://github.com/mmarufov/Toj.git
 cd Toj
 
 scripts/fetch-webrtc-xcframework.sh   # downloads the pinned WebRTC build and verifies it
-pod install --deployment
+pod install
+git diff --exit-code -I '^COCOAPODS: [0-9]+\.[0-9]+\.[0-9]+$' HEAD -- Podfile.lock
 open Toj.xcworkspace                  # open the workspace (CocoaPods)
 ```
 
