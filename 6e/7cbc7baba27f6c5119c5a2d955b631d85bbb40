@@ -1,0 +1,172 @@
+server/src/messaging-parity-integration.test.ts
+  s_2bb83db263f230::t_7c7cb008f9a55f 27,358,360-367
+  s_2bb83db263f230::t_6893b198dc91d5 493,603
+Toj/Core/Store/CloudLocalStore/CloudLocalStore+MediaTransfers.swift
+  s_2bb83db263f230::t_8a362ccdbeb571 63,66
+Toj/Core/Store/CloudLocalStore/CloudLocalStore+ReadReceipts.swift
+  s_2bb83db263f230::t_8a362ccdbeb571 27,53,60,64,68,85-86,89,97-103,147-148
+  s_2bb83db263f230::t_913d70fe8050c9 61-63
+TojTests/CloudDraftsV1Tests.swift
+  s_2bb83db263f230::t_e27f69dbc5e979 335
+  s_2bb83db263f230::t_d47b4e74026e7e 426-453
+Toj/App/CloudAppModel/CloudAppModel+MessageMutations.swift
+  s_2bb83db263f230::t_78626cb74b0c4a 283-287,289-294,329
+  s_2bb83db263f230::t_7228943fca942a 30,61,179,181,183,193-195,272-282
+Toj/App/CloudAppModel/CloudAppModel.swift
+  s_2bb83db263f230::t_e01f26f098d208 532
+  s_2bb83db263f230::t_f2a0d1c4e3d7ba 483-484
+TojTests/SearchIndexerTests.swift
+  s_2bb83db263f230::t_e27f69dbc5e979 288,290
+Toj/Core/Store/CloudLocalStore/CloudLocalStore+Migrations.swift
+  s_2bb83db263f230::t_e01f26f098d208 1361-1366
+Toj/Features/Calls/CallPlatformAdapters.swift
+  s_2bb83db263f230::t_e27f69dbc5e979 410-414
+Toj/Core/Store/CloudLocalStore/CloudLocalStore+Groups.swift
+  s_2bb83db263f230::t_913d70fe8050c9 726
+Toj/App/CloudAppModel/CloudAppModel+Outbox.swift
+  s_2bb83db263f230::t_9ba3dff4e09bdb 802-807,809,812
+  s_2bb83db263f230::t_e01f26f098d208 210-211,686-690,879-880,882,891,899-904,907
+  s_2bb83db263f230::t_4f731612becf91 27,29,35,38,44-47,49-101,104-105,107,198,200,202-204,209,221,230,683-685,715-716,735-736,747-748
+server/src/sync.ts
+  s_2bb83db263f230::t_8e751fbe79fa26 1683-1685,2662-2667,2675,2721-2723,2728-2730,2732,2734
+  s_2bb83db263f230::t_2df7d723547cab 1948,1950-1951,1954,2033-2034,2036,2058-2060,2068-2072
+  s_2bb83db263f230::t_9049d811761986 1204,2061-2067,2105,2359-2369,2520,2525,2556
+Toj/Features/Profile/ProfileSettingsFeature.swift
+  s_2bb83db263f230::t_78626cb74b0c4a 185
+TojTests/SavedMessagesTests.swift
+  s_2bb83db263f230::t_e27f69dbc5e979 2744
+Toj/Localizable.xcstrings
+  s_2bb83db263f230::t_78626cb74b0c4a 2485,2488-2502,2506-2532,2536-2550,3894-3909,3975-3990,8208-8220
+  s_2bb83db263f230::t_d31a906cc8722f 8221-8223
+server/src/cloud.ts
+  s_2bb83db263f230::t_8e751fbe79fa26 2558
+Toj/App/CloudAppModel/CloudAppModel+Conversation.swift
+  s_2bb83db263f230::t_7c7cb008f9a55f 158-160
+Toj/App/CloudAppModel/CloudAppModel+Sync.swift
+  s_2bb83db263f230::t_7c7cb008f9a55f 420,496-503,505-522,527,530-546,548-549,551-557,559-566
+Toj/Core/Store/CloudLocalStore/CloudLocalStore+MediaCache.swift
+  s_2bb83db263f230::t_8a362ccdbeb571 422,429
+Toj/Core/Store/CloudLocalStore/CloudLocalStore+MediaGroups.swift
+  s_2bb83db263f230::t_8a362ccdbeb571 563,569-571
+TojTests/CloudLocalStoreTests.swift
+  s_2bb83db263f230::t_9ba3dff4e09bdb 1486,1491-1492,1497,1506,1517-1518,1526,2671,2675,2749,2753,2767,2772,2776,2787,2793,2797,2803,2809,2815,2817-2853,2855,2857,2861-2862,2867,2885,2889,3351,3354,3361,3375
+  s_2bb83db263f230::t_e27f69dbc5e979 2263-2281
+  s_2bb83db263f230::t_d47b4e74026e7e 2662,2679-2748,2751,2754-2756,2761,2766,2768,2774,2777,2780,2784-2786,2795,2798-2799,2805,2808
+  s_2bb83db263f230::t_08f270e92804f0 1485,1487-1490,1493-1496,1498-1505,1507-1516,1519-1525,1527,2663-2670,2672-2674,2676-2678,2750,2752,2757-2760,2762-2765,2769-2771,2773,2775,2778-2779,2781-2783,2788-2792,2794,2796,2800-2802,2804,2806-2807,2810-2814,2816,2854,2856,2858-2860,2863-2866,2868-2884,2886-2888,2890,3347-3350,3352-3353,3355-3360,3362-3374
+Toj/Core/Store/CloudLocalStore/CloudLocalStore+MessageMutations.swift
+  s_2bb83db263f230::t_8a362ccdbeb571 169
+  s_2bb83db263f230::t_bb82334400970e 51,58-68,75-76,138,147
+Toj/Core/Store/CloudLocalStore/CloudLocalStore+Replica.swift
+  s_2bb83db263f230::t_7c7cb008f9a55f 449
+  s_2bb83db263f230::t_8a362ccdbeb571 510-512
+  s_2bb83db263f230::t_9ba3dff4e09bdb 950,957,968,1223-1224
+  s_2bb83db263f230::t_ad6b3b1ff0fd8c 314
+server/scripts/negative-controls.ts
+  s_2bb83db263f230::t_e713cf6b4f83f9 152,154
+server/src/m3.test.ts
+  s_2bb83db263f230::t_f9134ce1e90a4d 2155,2882-2908
+  s_2bb83db263f230::t_b7e7bad0483b90 2259-2290,2308-2309
+  s_2bb83db263f230::t_74737c791bbe18 81-85,1341,1408,2291-2307,2409,2971,3046
+  s_2bb83db263f230::t_86c6a238e35a07 2909
+Toj/Core/Store/CloudLocalStore/CloudLocalStore+RowMapping.swift
+  s_2bb83db263f230::t_8a362ccdbeb571 71-79
+  s_2bb83db263f230::t_9ba3dff4e09bdb 55-59,61-66,68-70,119,145-152,202-205,209-210
+Toj/App/CloudRootView.swift
+  s_2bb83db263f230::t_78626cb74b0c4a 2505
+Toj/App/CloudAppModel/CloudAppModel+Sending.swift
+  s_2bb83db263f230::t_e01f26f098d208 7,9-18,57-67,80-82,118-120,132-140,151,192,197-198,229,252,261-262,277-279
+Toj/Core/Store/CloudLocalStore/CloudLocalStore+Outbox.swift
+  s_2bb83db263f230::t_e01f26f098d208 89,91,99,106-107,125,170-172,174,177-185,197-198,201-203,313,343-346,350
+  s_2bb83db263f230::t_8a362ccdbeb571 66,74,213,434,446,530,532,535
+  s_2bb83db263f230::t_9ba3dff4e09bdb 37-45
+  s_2bb83db263f230::t_2dcd4f6063a092 173,175-176,186-196,199-200,612,614,629,631
+Toj/Core/Store/CloudLocalStore/CloudLocalStore+Drafts.swift
+  s_2bb83db263f230::t_8a362ccdbeb571 911,921
+Toj/Core/Cloud/CloudConfig.swift
+  s_2bb83db263f230::t_e27f69dbc5e979 59-62,72,83-87
+Toj/App/CloudAppModel/CloudAppModel+Replica.swift
+  s_2bb83db263f230::t_7c7cb008f9a55f 81-82,98,108-113,117,162-163
+  s_2bb83db263f230::t_9ba3dff4e09bdb 311-312
+TojTests/GroupsV1Tests.swift
+  s_2bb83db263f230::t_913d70fe8050c9 132,159-163
+TojUITests/TelegramFastLocalFirstUITests.swift
+  s_2bb83db263f230::t_e27f69dbc5e979 15
+Toj/Core/Cloud/CloudAPI.swift
+  s_2bb83db263f230::t_7c7cb008f9a55f 725-744,1753,1763-1764
+.github/workflows/ci.yml
+  s_2bb83db263f230::t_42aae0e82768ed 53,62,154
+README.md
+  s_2bb83db263f230::t_3762f2a2b13dbb 33-34,55,59,203,228,239,250-253,256-259,267,270-273
+Toj/App/CloudAppModel/CloudAppModel+Composer.swift
+  s_2bb83db263f230::t_3095319bc70045 14-15
+Toj/Core/Store/CloudLocalStore/CloudLocalStore+Queries.swift
+  s_2bb83db263f230::t_fb9cc9d3f987c2 507
+Toj/Core/Sync/CloudHintSocket.swift
+  s_2bb83db263f230::t_b83de3f23fc508 151-158,246,254
+docs/architecture.md
+  s_2bb83db263f230::t_2c33530d8359e6 96-97,155,159-160
+server/package.json
+  s_2bb83db263f230::t_786d9120bb2c29 6-7,22
+server/relay.ts
+  s_2bb83db263f230::t_141d9d5afe4e9b 2
+server/scripts/otp-fraud-replay.ts
+  s_2bb83db263f230::t_689728d37d69c0 1,454
+server/scripts/test-message-forward-migration.ts
+  s_2bb83db263f230::t_66c5286c7332d0 1,13,19-20,86,118
+server/scripts/test-suite.sh
+  s_2bb83db263f230::t_7a0b27a83ba699 1-11
+server/scripts/verify-dialog-preferences-migration.ts
+  s_2bb83db263f230::t_d708b326136022 1,26-28,71
+server/src/auth.ts
+  s_2bb83db263f230::t_0058a87a2c2589 340-344,349,838,1377,1424
+server/src/calls.test.ts
+  s_2bb83db263f230::t_82a7201f15587b 610,851,1034
+server/src/calls.ts
+  s_2bb83db263f230::t_e27c36683d17d5 1565-1566,1585,1596,1598
+server/src/cloud-productivity.test.ts
+  s_2bb83db263f230::t_77f8159736d697 64-70
+server/src/dialog-preference-readiness.test.ts
+  s_2bb83db263f230::t_d27632a3720cb6 1,14-18
+server/src/draft-media-readiness.test.ts
+  s_2bb83db263f230::t_523886bd905b18 1,13
+server/src/envelope-crypto.test.ts
+  s_2bb83db263f230::t_b3ef6646f97a11 1,150-175,340,347,360,755
+server/src/envelope-migration.test.ts
+  s_2bb83db263f230::t_a2a21f7f1687c3 231
+server/src/fanout.ts
+  s_2bb83db263f230::t_ebcac6385d48e5 48,85-86,151,153
+server/src/infobip-otp.ts
+  s_2bb83db263f230::t_f66e90884f7e0f 126-127
+server/src/media.ts
+  s_2bb83db263f230::t_4d97765e2fd17c 294
+server/src/migrate.ts
+  s_2bb83db263f230::t_9fe6d895adbeee 1,11-32
+server/src/migration-compatibility.test.ts
+  s_2bb83db263f230::t_23434565017ed8 1,13-15
+server/src/presence.ts
+  s_2bb83db263f230::t_43bb4c7a3856e1 498,507,535
+server/src/reports.test.ts
+  s_2bb83db263f230::t_8a76bbb896085c 118-124
+server/src/reports.ts
+  s_2bb83db263f230::t_7c2c86df962ba6 841,845,852-854,870,878
+server/src/saved-messages.test.ts
+  s_2bb83db263f230::t_59a61755bfdf9b 416,928,1055
+server/tsconfig.json
+  s_2bb83db263f230::t_523d6b99b47eb5 16
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6e7cbc7baba27f6c5119c5a2d955b631d85bbb40",
+  "prompts": {},
+  "sessions": {
+    "s_2bb83db263f230": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a29585-7371-7631-a028-870e5b2fb013",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Muhammadjon Marufov <marufov254@gmail.com>"
+    }
+  }
+}
