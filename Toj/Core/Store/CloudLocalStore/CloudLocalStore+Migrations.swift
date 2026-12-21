@@ -1358,6 +1358,12 @@ extension CloudLocalStore {
 
         SearchIndexSchema.registerMigration(in: &migrator)
 
+        migrator.registerMigration("v18-local-text-draft-recovery") { db in
+            // Existing consume IDs may already have reached the cloud. Preserve their replay
+            // semantics. New local-only sends keep their recovery key off the wire.
+            try db.execute(sql: "ALTER TABLE pending_outbox ADD COLUMN local_draft_operation_id TEXT")
+        }
+
         try migrator.migrate(dbPool)
     }
 }

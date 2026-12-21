@@ -155,8 +155,10 @@ extension CloudAppModel {
         guard let observed else { return }
         let nsText = observed.text as NSString
         draftMentionsByDialog[observed.dialogId] = observed.mentions.compactMap { mention in
+            guard mention.offset >= 0, mention.length > 0,
+                  mention.offset <= nsText.length, mention.length <= nsText.length - mention.offset
+            else { return nil }
             let range = NSRange(location: mention.offset, length: mention.length)
-            guard NSMaxRange(range) <= nsText.length else { return nil }
             return DraftMention(
                 accountId: mention.accountId,
                 token: nsText.substring(with: range)

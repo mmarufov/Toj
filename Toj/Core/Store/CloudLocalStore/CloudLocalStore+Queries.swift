@@ -504,7 +504,7 @@ extension CloudLocalStore {
             sql: """
             SELECT * FROM pending_message_mutations
             WHERE dialog_id = ?
-            ORDER BY created_at, client_mutation_id
+            ORDER BY rowid
             """,
             arguments: [dialogId]
         ).map(Self.messageMutation(from:))

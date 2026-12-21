@@ -24,7 +24,7 @@ import {
   type APNsSendResult,
   type PushSender,
 } from "./push";
-import { getHistory, getOrCreateDirectDialog, sendMessage, SyncError } from "./sync";
+import { getDifference, getHistory, getOrCreateDirectDialog, sendMessage, SyncError } from "./sync";
 
 process.env.TOJ_PRODUCTIVITY_WORKERS_DISABLED = "1";
 
@@ -355,7 +355,16 @@ describe("messaging parity integration", () => {
       ...mutation(bob), dialogId, msgId: sent.msgId, optionIndices: [],
     })).rejects.toMatchObject({ status: 409, code: "poll_unavailable" });
 
+    const beforeExpiry = await getDifference(db, bob.accountId, 0);
     expect(await expireAcceptedMessages(db)).toMatchObject({ expired: 1 });
+    const expiry = await getDifference(db, bob.accountId, beforeExpiry.state.pts);
+    expect(expiry).toMatchObject({
+      kind: "difference",
+      updates: [{
+        type: "message.expired",
+        message: { msg_id: sent.msgId, state: "deleted_for_all", text: "", media: null },
+      }],
+    });
     expect((await db`
       SELECT state, body_ciphertext, media_id FROM messages
       WHERE dialog_id = ${dialogId} AND msg_id = ${sent.msgId}`)[0])
@@ -481,7 +490,7 @@ describe("messaging parity integration", () => {
   });
 
   test("one installation routes three accounts, fences a fourth, and preserves rotated tokens", async () => {
-    const accounts = [];
+    const accounts: Awaited<ReturnType<typeof account>>[] = [];
     for (let index = 0; index < 4; index += 1) {
       accounts.push(await account(`+1650555620${index}`, `Account ${index}`));
     }
@@ -591,7 +600,7 @@ describe("messaging parity integration", () => {
   });
 
   test("revoking a device removes only its shared installation binding and frees the account slot", async () => {
-    const accounts = [];
+    const accounts: Awaited<ReturnType<typeof account>>[] = [];
     for (let index = 0; index < 4; index += 1) {
       accounts.push(await account(`+1650555621${index}`, `Binding ${index}`));
     }

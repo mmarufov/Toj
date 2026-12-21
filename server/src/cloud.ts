@@ -2555,7 +2555,7 @@ export function startCloudServer(
             accountId: session.accountId,
             deviceId: session.deviceId,
             dialogId: body.dialogId,
-            maxReadMsgId: Number(body.maxReadMsgId ?? 0),
+            maxReadMsgId: body.maxReadMsgId,
           });
           pushHints(sockets, result.pushes);
           response = json(result);

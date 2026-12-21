@@ -2741,11 +2741,7 @@ private final class HeldSavedMessagesURLProtocol: URLProtocol {
     }
 
     static func waitUntilForwardStarted() async {
-        while true {
-            lock.lock()
-            let value = forwardStarted
-            lock.unlock()
-            if value > 0 { return }
+        while lock.withLock({ forwardStarted == 0 }) {
             await Task.yield()
         }
     }

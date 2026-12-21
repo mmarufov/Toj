@@ -413,7 +413,7 @@ describe("Saved Messages v1", () => {
       batches: 2,
       skippedCompleted: false,
     });
-    const events = await db`
+    const events: { dialog_id: string; pts: number | string }[] = await db`
       SELECT pts, dialog_id
       FROM account_events
       WHERE account_id = ${rogue.accountId}
@@ -925,7 +925,7 @@ describe("Saved Messages v1", () => {
       FROM account_events
       WHERE account_id = ${rogue.accountId} AND pts > ${roguePts}
       ORDER BY pts`
-    ).map((event) => ({
+    ).map((event: { pts: number | string; type: string; dialog_id: string }) => ({
       pts: Number(event.pts),
       type: event.type,
       dialogId: String(event.dialog_id),
@@ -1052,7 +1052,7 @@ describe("Saved Messages v1", () => {
       SELECT pts, type FROM account_events
       WHERE account_id = ${rogue.accountId} AND pts > ${initialPts}
       ORDER BY pts
-    `).map((event) => ({ pts: Number(event.pts), type: event.type }))).toEqual([{
+    `).map((event: { pts: number | string; type: string }) => ({ pts: Number(event.pts), type: event.type }))).toEqual([{
       pts: initialPts + 1,
       type: "dialog.access_revoked",
     }]);

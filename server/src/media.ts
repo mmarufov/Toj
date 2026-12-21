@@ -291,7 +291,7 @@ export async function getMediaUpload(sql: SQL, accountId: string, mediaId: strin
     ? (await sql`
         SELECT chunk_offset FROM media_chunks
         WHERE media_id = ${mediaId} ORDER BY chunk_offset`
-      ).map((chunk) => Math.floor(n(chunk.chunk_offset) / n(row.part_size)))
+      ).map((chunk: { chunk_offset: string | number }) => Math.floor(n(chunk.chunk_offset) / n(row.part_size)))
     : [];
   return {
     mediaId: row.id, uploadOffset: n(row.uploaded_bytes), byteSize: n(row.byte_size),

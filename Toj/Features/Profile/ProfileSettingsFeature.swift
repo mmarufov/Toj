@@ -182,7 +182,7 @@ struct ProfileEditView: View {
         ) {
             Button(
                 pendingLogoutItemCount > 0
-                    ? "Discard \(pendingLogoutItemCount) pending item\(pendingLogoutItemCount == 1 ? "" : "s")"
+                    ? "Discard \(pendingLogoutItemCount) pending items"
                     : "Log Out",
                 role: .destructive
             ) {

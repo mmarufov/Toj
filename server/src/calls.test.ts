@@ -607,7 +607,7 @@ describe("E2EE voice-call control plane", () => {
       protocolVersion: 1,
       selectedMediaProfileVersion: 1,
     });
-    const statuses = await db`
+    const statuses: { device_id: string; status: string }[] = await db`
       SELECT device_id, status FROM call_ring_targets WHERE call_id = ${callId}`;
     expect(new Map(statuses.map((row) => [row.device_id, row.status]))).toEqual(new Map([
       [bob.deviceId, "accepted"],
@@ -848,7 +848,7 @@ describe("E2EE voice-call control plane", () => {
     expect(JSON.parse(service!.text)).toMatchObject({
       v: 1, type: "voice_call", callId, callerAccountId: alice.accountId, outcome: "completed",
     });
-    const expiries = await db`SELECT expires_at FROM call_events WHERE call_id = ${callId}`;
+    const expiries: { expires_at: Date }[] = await db`SELECT expires_at FROM call_events WHERE call_id = ${callId}`;
     expect(expiries.every((row) => new Date(row.expires_at).getTime() <= Date.now() + 10 * 60_000 + 1_000)).toBe(true);
   });
 
@@ -1031,7 +1031,7 @@ describe("E2EE voice-call control plane", () => {
       supportedProtocolVersions: [1], offeredMediaProfileVersions: [1],
     });
     expect(created.ringTargetCount).toBe(2);
-    const targets = await db`
+    const targets: { device_id: string }[] = await db`
       SELECT device_id, status FROM call_ring_targets WHERE call_id = ${callId} ORDER BY device_id`;
     expect(targets.map((row) => row.device_id).sort()).toEqual([bob.deviceId, secondBobDevice].sort());
     expect(targets.some((row) => row.device_id === unregisteredBobDevice)).toBe(false);

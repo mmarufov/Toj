@@ -723,6 +723,7 @@ extension CloudLocalStore {
         }
         try db.execute(sql: "DELETE FROM messages WHERE dialog_id = ? AND msg_id IS NULL", arguments: [dialogId])
         try db.execute(sql: "DELETE FROM pending_outbox WHERE dialog_id = ?", arguments: [dialogId])
+        try db.execute(sql: "DELETE FROM pending_read_receipts WHERE dialog_id = ?", arguments: [dialogId])
         try db.execute(sql: "DELETE FROM media_transfers WHERE dialog_id = ?", arguments: [dialogId])
         try db.execute(sql: "DELETE FROM pending_message_mutations WHERE dialog_id = ?", arguments: [dialogId])
         try db.execute(sql: "DELETE FROM pending_group_mutations WHERE dialog_id = ?", arguments: [dialogId])

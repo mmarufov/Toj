@@ -61,18 +61,13 @@ describe("cloud productivity features", () => {
 
   test("schema readiness rejects a prior v1 encryption shape", async () => {
     expect((await cloudProductivitySchemaState(db, { bypassCache: true })).ready).toBe(true);
-    let incomplete: Awaited<ReturnType<typeof cloudProductivitySchemaState>> | null = null;
-    try {
-      await db.begin(async (tx) => {
-        await tx`ALTER TABLE link_preview_assets DROP COLUMN digest_key_id`;
-        incomplete = await cloudProductivitySchemaState(tx, { bypassCache: true });
-        throw new Error("rollback readiness fixture");
-      });
-    } catch (error) {
-      expect(String(error)).toContain("rollback readiness fixture");
-    }
-    expect(incomplete?.ready).toBe(false);
-    expect(incomplete?.missingColumns).toContain("link_preview_assets.digest_key_id");
+    await expect(db.begin(async (tx) => {
+      await tx`ALTER TABLE link_preview_assets DROP COLUMN digest_key_id`;
+      const incomplete = await cloudProductivitySchemaState(tx, { bypassCache: true });
+      expect(incomplete.ready).toBe(false);
+      expect(incomplete.missingColumns).toContain("link_preview_assets.digest_key_id");
+      throw new Error("rollback readiness fixture");
+    })).rejects.toThrow("rollback readiness fixture");
   });
 
   test("chat folders are encrypted, idempotent, revision checked, and sync as snapshots", async () => {

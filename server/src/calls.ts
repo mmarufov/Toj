@@ -1561,9 +1561,9 @@ export async function getIceConfig(sql: SQL, accountId: string, deviceId: string
   const callId = requireUUID(rawCallId, "callId");
   const turnUrls = (process.env.TOJ_TURN_URLS ?? "").split(",").map((v) => v.trim()).filter(Boolean);
   const stunUrls = (process.env.TOJ_STUN_URLS ?? "").split(",").map((v) => v.trim()).filter(Boolean);
-  const secret = process.env.TOJ_TURN_SHARED_SECRET;
   const credentialTTLSeconds = 60 * 60;
-  const username = await sql.begin(async (tx) => {
+  const allocation = await sql.begin(async (tx) => {
+    const secret = process.env.TOJ_TURN_SHARED_SECRET;
     await tx`SELECT pg_advisory_xact_lock(hashtextextended(${`turn:${callId}:${accountId}`}, 0))`;
     await requireActiveDevice(tx, accountId, deviceId);
     const row = (await tx`
@@ -1582,7 +1582,7 @@ export async function getIceConfig(sql: SQL, accountId: string, deviceId: string
       WHERE call_id = ${callId} AND account_id = ${accountId}
         AND expires_at > now() + interval '15 minutes'
       ORDER BY expires_at DESC LIMIT 1 FOR UPDATE`)[0];
-    if (existing) return existing.username as string;
+    if (existing) return { username: String(existing.username), secret };
     const active = Number((await tx`
       SELECT count(*) AS count FROM turn_allocations
       WHERE account_id = ${accountId} AND expires_at > now()`)[0].count);
@@ -1593,8 +1593,9 @@ export async function getIceConfig(sql: SQL, accountId: string, deviceId: string
     await tx`
       INSERT INTO turn_allocations (id, call_id, account_id, username, expires_at)
       VALUES (${crypto.randomUUID()}, ${callId}, ${accountId}, ${nextUsername}, to_timestamp(${expires}))`;
-    return nextUsername;
+    return { username: nextUsername, secret };
   });
+  const { username, secret } = allocation;
   const credential = createHmac("sha1", secret).update(username).digest("base64");
   const ttlSeconds = Math.max(1, Number(username.split(":", 1)[0]) - Math.floor(Date.now() / 1_000));
   return {

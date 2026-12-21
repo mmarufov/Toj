@@ -24,6 +24,7 @@ extension CloudLocalStore {
     /// Advances the UI watermark and durably queues its server acknowledgement in one transaction.
     func queueReadReceipt(dialogId: String, accountId: String, maxReadMsgId: Int64) throws {
         try dbQueue.write { db in
+            guard try !Self.isDialogRevoked(db, dialogId: dialogId) else { return }
             try markRead(db, dialogId: dialogId, accountId: accountId, maxReadMsgId: maxReadMsgId)
             try db.execute(
                 sql: """
@@ -49,18 +50,22 @@ extension CloudLocalStore {
         }
     }
 
-    func pendingReadReceiptsReady(limit: Int = 50) throws -> [PendingReadReceipt] {
+    func pendingReadReceiptsReady(accountId: String? = nil, limit: Int = 50) throws -> [PendingReadReceipt] {
         try dbQueue.read { db in
             let rows = try Row.fetchAll(
                 db,
                 sql: """
                 SELECT dialog_id, account_id, max_read_msg_id, retry_count, next_retry_at
                 FROM pending_read_receipts
-                WHERE next_retry_at IS NULL OR next_retry_at <= datetime('now')
+                WHERE (? IS NULL OR account_id = ?)
+                  AND NOT EXISTS (
+                    SELECT 1 FROM revoked_dialogs r WHERE r.dialog_id = pending_read_receipts.dialog_id
+                  )
+                  AND (next_retry_at IS NULL OR next_retry_at <= datetime('now'))
                 ORDER BY updated_at, dialog_id
                 LIMIT ?
                 """,
-                arguments: [max(1, min(limit, 200))]
+                arguments: [accountId, accountId, max(1, min(limit, 200))]
             )
             return rows.map { row in
                 PendingReadReceipt(
@@ -77,9 +82,11 @@ extension CloudLocalStore {
     func completeReadReceipt(
         dialogId: String,
         accountId: String,
-        acknowledgedMsgId: Int64
+        acknowledgedMsgId: Int64,
+        exactUnreadCount: Int? = nil
     ) throws {
         try dbQueue.write { db in
+            guard try !Self.isDialogRevoked(db, dialogId: dialogId) else { return }
             try db.execute(
                 sql: """
                 DELETE FROM pending_read_receipts
@@ -87,6 +94,13 @@ extension CloudLocalStore {
                 """,
                 arguments: [dialogId, accountId, acknowledgedMsgId]
             )
+            // A newer receipt may already have replaced this one during the network request.
+            if db.changesCount > 0 {
+                try markRead(
+                    db, dialogId: dialogId, accountId: accountId,
+                    maxReadMsgId: acknowledgedMsgId, exactUnreadCount: exactUnreadCount
+                )
+            }
         }
     }
 
@@ -130,6 +144,8 @@ extension CloudLocalStore {
             """,
             arguments: [dialogId, accountId]
         ) ?? 0
+        // An exact server count is authoritative only for its own read position.
+        guard maxReadMsgId >= previousMaxRead else { return }
         try db.execute(
             sql: """
             INSERT INTO dialog_members (dialog_id, account_id, role, last_read_msg_id)

@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { $, type SQL } from "bun";
 import { beforeEach, describe, expect, test } from "bun:test";
 import { checkVerification, startVerification } from "./auth";
@@ -9,15 +10,9 @@ const db = makeSql(TEST_URL);
 const sourceURL = new URL(TEST_URL);
 const adminURL = new URL(sourceURL);
 adminURL.pathname = "/postgres";
-const schema = new URL("./schema.sql", import.meta.url).pathname;
-const cloudProductivityExpand = new URL(
-  "./schema-cloud-productivity-expand.sql",
-  import.meta.url,
-).pathname;
-const cloudProductivityContract = new URL(
-  "./schema-cloud-productivity-contract.sql",
-  import.meta.url,
-).pathname;
+const schema = resolve(import.meta.dir, "./schema.sql");
+const cloudProductivityExpand = resolve(import.meta.dir, "./schema-cloud-productivity-expand.sql");
+const cloudProductivityContract = resolve(import.meta.dir, "./schema-cloud-productivity-contract.sql");
 
 async function withSchemaDatabase(
   body: (fixture: { sql: SQL; runFile: (path: string) => Promise<void> }) => Promise<void>,

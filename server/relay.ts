@@ -1,5 +1,5 @@
 // Toj M1 dev relay — routes opaque E2E ciphertext envelopes between devices.
-// Throwaway by design (the real backend is Elixir/Phoenix, milestone 3+).
+// Used by the development skeleton only. The cloud app uses src/cloud.ts.
 // It logs METADATA ONLY (users, ids, byte sizes) — never payload contents.
 
 export type Envelope = {

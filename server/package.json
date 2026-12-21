@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start": "bun run server.ts",
+    "start": "bun run src/cloud.ts",
+    "relay": "bun run server.ts",
     "cloud": "bun run src/cloud.ts",
     "staging": "NODE_EXTRA_CA_CERTS=./certs/supabase-root-2021.crt bun run src/staging.ts",
     "worker:scheduled-delivery": "bun run src/scheduled-delivery-worker.ts",
@@ -18,7 +19,7 @@
     "crypto:keys": "bun run scripts/envelope-keys.ts",
     "backup": "bash scripts/backup-postgres.sh",
     "restore-drill": "bash scripts/restore-drill.sh",
-    "test": "bun test",
+    "test": "bash scripts/test-suite.sh",
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {

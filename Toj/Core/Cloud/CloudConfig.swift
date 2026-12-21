@@ -56,7 +56,10 @@ nonisolated struct CloudConfig: Sendable {
         guard let url = URL(string: trimmed),
               let scheme = url.scheme?.lowercased(),
               scheme == "http" || scheme == "https",
-              url.host != nil else { return nil }
+              let host = url.host, !host.isEmpty,
+              url.user == nil, url.password == nil,
+              url.query == nil, url.fragment == nil,
+              url.port.map({ (1...65535).contains($0) }) ?? true else { return nil }
         return url
     }
 
@@ -66,7 +69,7 @@ nonisolated struct CloudConfig: Sendable {
 
     func wsURL() -> URL {
         var components = URLComponents(url: httpURL(path: "v1/ws"), resolvingAgainstBaseURL: false)!
-        components.scheme = components.scheme == "https" ? "wss" : "ws"
+        components.scheme = components.scheme?.lowercased() == "https" ? "wss" : "ws"
         return components.url!
     }
 
@@ -77,8 +80,11 @@ nonisolated struct CloudConfig: Sendable {
         }
         #endif
 
-        let host = baseURL.host?.lowercased() ?? ""
-        let isLoopback = host == "localhost" || host == "127.0.0.1" || host == "::1"
+        let host = baseURL.host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[].")) ?? ""
+        let octets = host.split(separator: ".", omittingEmptySubsequences: false)
+        let ipv4Loopback = octets.count == 4 && octets.first == "127"
+            && octets.allSatisfy { UInt8($0) != nil }
+        let isLoopback = host == "localhost" || ipv4Loopback || host == "::1"
         guard isLoopback else { return nil }
         let isSimulator = environment["SIMULATOR_UDID"] != nil
             || environment["SIMULATOR_DEVICE_NAME"] != nil

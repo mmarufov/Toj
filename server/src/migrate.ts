@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { $ } from "bun";
 import { DEFAULT_URL, makeSql } from "./db";
 import { backfillMessageForwardMarkers } from "./message-forward-backfill";
@@ -7,73 +8,28 @@ import { backfillBlindIndexKeyLabels } from "./blind-index-label-migration";
 // Apply contract DDL atomically, build indexes on existing hot tables without blocking writes,
 // then validate the new constraint under a short lock timeout. Every phase is idempotent.
 const url = process.env.DATABASE_URL ?? DEFAULT_URL;
-const schema = new URL("./schema.sql", import.meta.url).pathname;
-const groupCallsExpandSchema = new URL("./schema-group-calls-expand.sql", import.meta.url).pathname;
-const concurrentSchema = new URL("./schema-concurrent.sql", import.meta.url).pathname;
-const dialogExpandSchema = new URL("./schema-dialogs-expand.sql", import.meta.url).pathname;
-const dialogSwapSchema = new URL("./schema-dialogs-swap.sql", import.meta.url).pathname;
-const messageForwardExpandSchema = new URL(
-  "./schema-message-forward-expand.sql",
-  import.meta.url,
-).pathname;
-const messageForwardContractSchema = new URL(
-  "./schema-message-forward-contract.sql",
-  import.meta.url,
-).pathname;
-const messageForwardBackfillIndexSchema = new URL(
-  "./schema-message-forward-backfill-index.sql",
-  import.meta.url,
-).pathname;
-const savedAccessExpandSchema = new URL(
-  "./schema-saved-access-expand.sql",
-  import.meta.url,
-).pathname;
-const dialogPreferencesExpand = new URL(
-  "./schema-dialog-preferences-expand.sql",
-  import.meta.url,
-).pathname;
-const dialogPreferencesConcurrent = new URL(
-  "./schema-dialog-preferences-concurrent.sql",
-  import.meta.url,
-).pathname;
-const dialogPreferencesContract = new URL(
-  "./schema-dialog-preferences-contract.sql",
-  import.meta.url,
-).pathname;
-const accountPrivateCleanupExpand = new URL(
-  "./schema-account-private-cleanup-expand.sql",
-  import.meta.url,
-).pathname;
-const accountPrivateCleanupContract = new URL(
-  "./schema-account-private-cleanup-contract.sql",
-  import.meta.url,
-).pathname;
-const cloudProductivityExpand = new URL(
-  "./schema-cloud-productivity-expand.sql",
-  import.meta.url,
-).pathname;
-const cloudProductivityConcurrent = new URL(
-  "./schema-cloud-productivity-concurrent.sql",
-  import.meta.url,
-).pathname;
-const cloudProductivityContract = new URL(
-  "./schema-cloud-productivity-contract.sql",
-  import.meta.url,
-).pathname;
-const presenceExpandSchema = new URL("./schema-presence-expand.sql", import.meta.url).pathname;
-const cryptoWriteFence = new URL("./schema-crypto-write-fence.sql", import.meta.url).pathname;
-const messagingParityExpand = new URL(
-  "./schema-messaging-parity-expand.sql",
-  import.meta.url,
-).pathname;
-const messagingParityConcurrent = new URL(
-  "./schema-messaging-parity-concurrent.sql",
-  import.meta.url,
-).pathname;
-const messagingParityContract = new URL(
-  "./schema-messaging-parity-contract.sql",
-  import.meta.url,
-).pathname;
+const schema = resolve(import.meta.dir, "./schema.sql");
+const groupCallsExpandSchema = resolve(import.meta.dir, "./schema-group-calls-expand.sql");
+const concurrentSchema = resolve(import.meta.dir, "./schema-concurrent.sql");
+const dialogExpandSchema = resolve(import.meta.dir, "./schema-dialogs-expand.sql");
+const dialogSwapSchema = resolve(import.meta.dir, "./schema-dialogs-swap.sql");
+const messageForwardExpandSchema = resolve(import.meta.dir, "./schema-message-forward-expand.sql");
+const messageForwardContractSchema = resolve(import.meta.dir, "./schema-message-forward-contract.sql");
+const messageForwardBackfillIndexSchema = resolve(import.meta.dir, "./schema-message-forward-backfill-index.sql");
+const savedAccessExpandSchema = resolve(import.meta.dir, "./schema-saved-access-expand.sql");
+const dialogPreferencesExpand = resolve(import.meta.dir, "./schema-dialog-preferences-expand.sql");
+const dialogPreferencesConcurrent = resolve(import.meta.dir, "./schema-dialog-preferences-concurrent.sql");
+const dialogPreferencesContract = resolve(import.meta.dir, "./schema-dialog-preferences-contract.sql");
+const accountPrivateCleanupExpand = resolve(import.meta.dir, "./schema-account-private-cleanup-expand.sql");
+const accountPrivateCleanupContract = resolve(import.meta.dir, "./schema-account-private-cleanup-contract.sql");
+const cloudProductivityExpand = resolve(import.meta.dir, "./schema-cloud-productivity-expand.sql");
+const cloudProductivityConcurrent = resolve(import.meta.dir, "./schema-cloud-productivity-concurrent.sql");
+const cloudProductivityContract = resolve(import.meta.dir, "./schema-cloud-productivity-contract.sql");
+const presenceExpandSchema = resolve(import.meta.dir, "./schema-presence-expand.sql");
+const cryptoWriteFence = resolve(import.meta.dir, "./schema-crypto-write-fence.sql");
+const messagingParityExpand = resolve(import.meta.dir, "./schema-messaging-parity-expand.sql");
+const messagingParityConcurrent = resolve(import.meta.dir, "./schema-messaging-parity-concurrent.sql");
+const messagingParityContract = resolve(import.meta.dir, "./schema-messaging-parity-contract.sql");
 const callMediaBackfillBatchSize = 1_000;
 const preferenceBackfillBatchSize = Math.max(
   1,

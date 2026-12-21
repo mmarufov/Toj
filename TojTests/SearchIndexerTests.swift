@@ -285,8 +285,9 @@ final class SearchIndexerTests: XCTestCase {
         let before = try await store.dbQueue.read { db in
             try Int.fetchOne(db, sql: "SELECT rebuild_count FROM search_index_state WHERE id = 1") ?? 0
         }
+        let indexer = try XCTUnwrap(self.indexer)
         await withTaskGroup(of: Void.self) { group in
-            for _ in 0..<8 { group.addTask { await self.indexer.repair() } }
+            for _ in 0..<8 { group.addTask { await indexer.repair() } }
         }
         let after = try await store.dbQueue.read { db in
             try Int.fetchOne(db, sql: "SELECT rebuild_count FROM search_index_state WHERE id = 1") ?? 0

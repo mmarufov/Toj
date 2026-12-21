@@ -419,12 +419,14 @@ extension CloudLocalStore {
               reply_to_msg_id = excluded.reply_to_msg_id,
               media_json = excluded.media_json,
               local_state = 'sending'
+            WHERE messages.msg_id IS NULL
             """,
             arguments: [
                 "pending:\(transfer.clientMsgId)", transfer.dialogId, transfer.clientMsgId,
                 senderAccountId, transfer.kind, transfer.caption, transfer.replyToMsgId, mediaJSON,
             ]
         )
+        guard db.changesCount > 0 else { return }
         try Self.upsertMessageMedia(
             db,
             localId: "pending:\(transfer.clientMsgId)",

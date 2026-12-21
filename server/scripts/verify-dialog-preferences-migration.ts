@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { $ } from "bun";
 
 const sourceURL = new URL(
@@ -22,9 +23,9 @@ const maxRuntimeMs = Number(
 const maxWalBytes = Number(
   process.env.TOJ_MIGRATION_MAX_WAL_BYTES ?? 1_073_741_824,
 );
-const schema = new URL("../src/schema.sql", import.meta.url).pathname;
-const concurrentSchema = new URL("../src/schema-concurrent.sql", import.meta.url).pathname;
-const migrate = new URL("../src/migrate.ts", import.meta.url).pathname;
+const schema = resolve(import.meta.dir, "../src/schema.sql");
+const concurrentSchema = resolve(import.meta.dir, "../src/schema-concurrent.sql");
+const migrate = resolve(import.meta.dir, "../src/migrate.ts");
 const accountId = "00000000-0000-4000-8000-000000000001";
 
 let migrationFinished = false;
@@ -67,7 +68,7 @@ try {
   }
 
   const migration = Bun.spawn(["bun", "run", migrate], {
-    cwd: new URL("..", import.meta.url).pathname,
+    cwd: resolve(import.meta.dir, ".."),
     env: {
       ...process.env,
       DATABASE_URL: fixtureURL.toString(),

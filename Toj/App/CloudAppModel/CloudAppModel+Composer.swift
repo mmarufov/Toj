@@ -7,11 +7,12 @@ extension CloudAppModel {
         guard let dialogId = activeDialogId,
               let range = activeMentionRange(in: draft) else { return }
         let token = "@\(member.displayName)"
-        draft.replaceSubrange(range, with: "\(token) ")
         var mentions = draftMentionsByDialog[dialogId] ?? []
         mentions.removeAll { $0.accountId == member.accountId }
         mentions.append(DraftMention(accountId: member.accountId, token: token))
         draftMentionsByDialog[dialogId] = mentions
+        // The draft setter captures the structured mentions for durable storage.
+        draft.replaceSubrange(range, with: "\(token) ")
     }
 
     private func activeMentionRange(in text: String) -> Range<String.Index>? {

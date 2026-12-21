@@ -838,21 +838,20 @@ export async function resolveAbuseReport(
   if (!["resolved", "dismissed", "content_removed", "account_banned"].includes(resolution)) {
     throw new ReportError("invalid resolution");
   }
-  let banCleanup: { endedCalls: CallRow[]; affectedGroupCallIds: string[] } | null = null;
-  const result = await sql.begin(async (tx) => {
+  const { duplicate, banCleanup } = await sql.begin(async (tx) => {
     const row = (await tx`SELECT * FROM abuse_reports WHERE id = ${reportId} FOR UPDATE`)[0];
     if (!row) throw new ReportError("report not found", 404, "report_not_found");
     if (row.status === "resolved") {
-      if (row.resolution === resolution) return { resolved: true as const, duplicate: true };
+      if (row.resolution === resolution) return { duplicate: true, banCleanup: null };
       throw new ReportError("report has a different resolution", 409, "report_resolved");
     }
     if (row.claimed_by != null && row.claimed_by !== operatorId) {
       throw new ReportError("report is claimed by another operator", 409, "report_claimed");
     }
     if (resolution === "content_removed") await moderateDeleteMessage(tx, row);
-    if (resolution === "account_banned") {
-      banCleanup = await banReportedAccount(tx, String(row.reported_account_id));
-    }
+    const banCleanup = resolution === "account_banned"
+      ? await banReportedAccount(tx, String(row.reported_account_id))
+      : null;
     const encrypted = await sealedNote(tx, reportId, resolution, operatorId, note);
     await tx`
       UPDATE abuse_reports SET status = 'resolved', resolution = ${resolution},
@@ -868,7 +867,7 @@ export async function resolveAbuseReport(
         ${reportId}, 'moderation', ${operatorId}, ${resolution},
         ${encrypted?.keyId ?? null}, ${encrypted?.nonce ?? null}, ${encrypted?.ciphertext ?? null}
       )`;
-    return { resolved: true as const, duplicate: false };
+    return { duplicate: false, banCleanup };
   });
   if (banCleanup) {
     if (banCleanup.affectedGroupCallIds.length) {
@@ -876,7 +875,7 @@ export async function resolveAbuseReport(
     }
     await flushTerminatedCallHistory(sql, banCleanup.endedCalls);
   }
-  return result;
+  return { resolved: true, duplicate };
 }
 
 export async function escalateAbuseReport(

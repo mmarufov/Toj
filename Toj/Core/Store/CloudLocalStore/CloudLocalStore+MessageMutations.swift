@@ -48,12 +48,23 @@ extension CloudLocalStore {
                 sql: """
                 SELECT * FROM pending_message_mutations
                 WHERE dialog_id = ?
-                ORDER BY created_at, client_mutation_id
+                ORDER BY rowid
                 """,
                 arguments: [dialogId]
             ).map(Self.messageMutation(from:))
         }
     }
+
+    // A retrying change holds back only later operations on the same message. SQLite's
+    // insertion order also breaks ties when multiple changes share a one-second timestamp.
+    private static let mutationHeads = """
+        terminal = 0 AND NOT EXISTS (
+          SELECT 1 FROM pending_message_mutations earlier
+          WHERE earlier.dialog_id = pending_message_mutations.dialog_id
+            AND earlier.msg_id = pending_message_mutations.msg_id
+            AND earlier.terminal = 0 AND earlier.rowid < pending_message_mutations.rowid
+        )
+        """
 
     func pendingMessageMutationsReady(now: Date = Date(), limit: Int = 20) throws -> [PendingMessageMutation] {
         try dbQueue.read { db in
@@ -61,8 +72,8 @@ extension CloudLocalStore {
                 db,
                 sql: """
                 SELECT * FROM pending_message_mutations
-                WHERE terminal = 0 AND (next_retry_at IS NULL OR next_retry_at <= ?)
-                ORDER BY created_at, client_mutation_id
+                WHERE \(Self.mutationHeads) AND (next_retry_at IS NULL OR next_retry_at <= ?)
+                ORDER BY rowid
                 LIMIT ?
                 """,
                 arguments: [Self.sqliteTimestamp(now), limit]
@@ -124,7 +135,7 @@ extension CloudLocalStore {
                 db,
                 sql: """
                 SELECT COUNT(*) FROM pending_message_mutations
-                WHERE terminal = 0 AND (next_retry_at IS NULL OR next_retry_at <= ?)
+                WHERE \(Self.mutationHeads) AND (next_retry_at IS NULL OR next_retry_at <= ?)
                 """,
                 arguments: [nowText]
             ) ?? 0
@@ -133,7 +144,7 @@ extension CloudLocalStore {
                 db,
                 sql: """
                 SELECT MIN(next_retry_at) FROM pending_message_mutations
-                WHERE terminal = 0 AND next_retry_at > ?
+                WHERE \(Self.mutationHeads) AND next_retry_at > ?
                 """,
                 arguments: [nowText]
             ), let date = Self.makeSQLiteDateFormatter().date(from: next) else { return nil }
@@ -155,7 +166,7 @@ extension CloudLocalStore {
                 arguments: [error, clientMsgId]
             )
             try db.execute(
-                sql: "UPDATE messages SET local_state = 'failed' WHERE client_msg_id = ?",
+                sql: "UPDATE messages SET local_state = 'failed' WHERE client_msg_id = ? AND msg_id IS NULL",
                 arguments: [clientMsgId]
             )
             if let dialogId { try refreshDialogSummary(db, dialogId: dialogId) }

@@ -417,7 +417,7 @@ extension CloudAppModel {
             appliedSyncBatches = 0
             lastForegroundSyncFailure = nil
             await markReplicaUpdating(generation: generation, token: token)
-            let succeeded = await syncNow(publishesConnectionState: false)
+            let succeeded = await syncNow(token: token)
             guard await replicaSyncCoordinator.isCurrent(generation),
                   storedSession?.session.token == token,
                   !Task.isCancelled else { return }
@@ -493,93 +493,77 @@ extension CloudAppModel {
     }
 
     func scheduleOutboxRetry(after delay: TimeInterval = 0) {
-        guard retryTask == nil else { return }
+        guard currentAccountOperationContext() != nil else { return }
+        let delay = delay.isFinite ? min(max(delay, 0), 86_400) : 30
+        let requested = Date(timeIntervalSinceNow: delay)
+        if let retryTask {
+            guard let wake = outboxWakeAt else {
+                // A write may race the final query for the next deadline.
+                outboxRequestedAt = min(outboxRequestedAt ?? requested, requested)
+                return
+            }
+            guard requested < wake else { return }
+            retryTask.cancel() // Only interrupt a sleeping timer, never an active send.
+        }
+        outboxWakeAt = requested
+        outboxRequestedAt = nil
         retryTask = Task { [weak self] in
-            if delay > 0 {
-                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-                if Task.isCancelled { return }
-            }
-
-            await self?.retryPendingOutbox()
-            let nextDelay = await self?.nextOutboxRetryDelay()
-            await MainActor.run {
-                self?.retryTask = nil
-            }
-            if let nextDelay {
-                await MainActor.run {
-                    self?.scheduleOutboxRetry(after: nextDelay)
-                }
+            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+            guard let self, !Task.isCancelled else { return }
+            self.outboxWakeAt = nil
+            await self.retryPendingOutbox()
+            let nextDelay = await self.nextOutboxRetryDelay()
+            guard !Task.isCancelled else { return }
+            self.retryTask = nil
+            let requestedDelay = self.outboxRequestedAt?.timeIntervalSinceNow
+            self.outboxRequestedAt = nil
+            if let next = [nextDelay, requestedDelay].compactMap({ $0 }).min() {
+                // A due row may still be held by a foreground upload or a draft dependency.
+                self.scheduleOutboxRetry(after: max(next, self.outboxDrainHalted ? 1 : 0.25))
             }
         }
     }
 
-    @discardableResult
-    private func syncNow(publishesConnectionState: Bool = true) async -> Bool {
+    private func syncNow(token: String) async -> Bool {
         let syncInterval = LocalFirstMetrics.begin("Difference sync")
         defer { LocalFirstMetrics.end("Difference sync", syncInterval) }
-        guard let token = storedSession?.session.token else { return false }
-        if syncInFlight {
-            // Every entry point funnels through ReplicaSyncCoordinator, so overlap indicates a
-            // programming error — never a network failure. Ask the active pass to loop once more
-            // rather than misreporting the connection state.
-            assertionFailure("syncNow is expected to run only via ReplicaSyncCoordinator")
-            syncAgain = true
-            return false
-        }
-
-        syncInFlight = true
-        defer { syncInFlight = false }
-
-        repeat {
-            syncAgain = false
-            do {
-                if let localStore,
-                   let accountId = storedSession?.session.accountId,
-                   !(try await localStore.isReplicaInitialized(accountId: accountId)) {
-                    // A new device has no meaningful difference cursor yet. Bootstrap first even
-                    // when the server could technically return a small difference from PTS zero.
-                    // Returning devices skip this path and render their encrypted replica instantly.
-                    try await rebuildLocalReplica(token: token)
-                }
-                var response = try await fetchDifferencePage(token: token)
-                while true {
-                    if response.kind == "difference_too_long" {
-                        try await rebuildLocalReplica(token: token)
-                        response = try await fetchDifferencePage(token: token)
-                        continue
-                    }
-                    try await applyDifferencePage(response)
-                    pts = response.state.pts
-                    appliedSyncBatches += 1
-                    if !publishesConnectionState {
-                        setReplicaSyncState(.updating)
-                    }
-                    if response.kind != "difference_slice" { break }
-                    response = try await fetchDifferencePage(token: token)
-                }
-                if publishesConnectionState {
-                    setReplicaSyncState(.ready)
-                    status = "Chats are up to date"
-                    schedulePostSyncWork(token: token)
-                }
-            } catch {
-                if Task.isCancelled
-                    || (error as? URLError)?.code == .cancelled {
-                    return false
-                }
-                status = "Sync failed: \(error.localizedDescription)"
-                let failure = Self.replicaFailureState(
-                    for: error,
-                    network: ReplicaNetworkMonitor.shared.snapshot()
-                )
-                lastForegroundSyncFailure = failure
-                if publishesConnectionState {
-                    setReplicaSyncState(failure)
-                }
+        do {
+            guard let context = currentAccountOperationContext(), context.token == token else {
                 return false
             }
-        } while syncAgain
-        return true
+            var rebuilt = false
+            if try await !context.store.isReplicaInitialized(accountId: context.accountId) {
+                try Task.checkCancellation()
+                try await rebuildLocalReplica(token: token)
+                rebuilt = true
+            }
+            while isCurrentAccountOperation(context) {
+                try Task.checkCancellation()
+                let response = try await fetchDifferencePage(token: token)
+                try Task.checkCancellation()
+                guard isCurrentAccountOperation(context) else { return false }
+                if response.kind == "difference_too_long" {
+                    guard !rebuilt else { throw CloudAppModelError.bootstrapRequired }
+                    try await rebuildLocalReplica(token: token)
+                    rebuilt = true
+                    continue
+                }
+                try await applyDifferencePage(response)
+                guard isCurrentAccountOperation(context) else { return false }
+                pts = max(pts, response.state.pts)
+                try Task.checkCancellation()
+                appliedSyncBatches += 1
+                setReplicaSyncState(.updating)
+                if response.kind != "difference_slice" { return true }
+            }
+        } catch {
+            guard !Task.isCancelled, storedSession?.session.token == token,
+                  (error as? URLError)?.code != .cancelled else { return false }
+            lastForegroundSyncFailure = Self.replicaFailureState(
+                for: error, network: ReplicaNetworkMonitor.shared.snapshot()
+            )
+        }
+        return false
     }
 
     private func fetchDifferencePage(token: String) async throws -> DifferenceResponse {

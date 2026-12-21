@@ -1201,7 +1201,7 @@ export async function sendMediaGroup(sql: SQL, p: {
           && row.client_msg_id === items[index].clientMsgId
           && (row.draft_consume_operation_id ?? null) === draftConsumeOperationId
         );
-      const keys = durableGroup.map((row: any) => ({
+      const keys: MessageKey[] = durableGroup.map((row: { dialog_id: string; msg_id: number | string }) => ({
         dialogId: String(row.dialog_id),
         msgId: n(row.msg_id),
       }));
@@ -1680,7 +1680,9 @@ async function mutateMessage(sql: SQL, p: {
       const body = requireTextBody(p.body);
       const expected = Number(p.expectedEditVersion);
       if (!Number.isSafeInteger(expected) || expected < 0) throw new SyncError("expected edit version required");
-      if (n(row.edit_version) !== expected) throw new SyncError("message was edited on another device");
+      if (n(row.edit_version) !== expected) {
+        throw new SyncError("message was edited on another device", 409, "edit_version_conflict");
+      }
       const sealed = await sealForScope(
         tx,
         { kind: "account", accountId: p.actorAccountId },
@@ -1943,16 +1945,13 @@ export async function getDifference(
 ): Promise<Difference> {
   const maxEvents = boundedInteger(opts.maxEvents, 200, 1, 200);
   const maxBytes = boundedInteger(opts.maxBytes, 256 * 1024, 1, 512 * 1024);
-  const st = (await sql`SELECT pts, pruned_through_pts FROM account_sync_states WHERE account_id = ${accountId}`)[0];
-  if (!st) throw new SyncError("unknown account");
-  if (sincePts < n(st.pruned_through_pts)) return { kind: "difference_too_long", state: { pts: n(st.pts) } };
+  if (!Number.isSafeInteger(sincePts) || sincePts < 0) throw new SyncError("invalid difference cursor");
 
-  // The returned cursor must come from the same statement snapshot as the page. Read separately,
-  // an event committing between the two reads lands in the page above the cursor, and the next
-  // call delivers it again.
+  // Read the retention floor, high-water mark and page in one statement snapshot. Otherwise
+  // concurrent pruning can silently skip an event, or a concurrent send can be delivered twice.
   const rows = await sql`
     WITH page_state AS MATERIALIZED (
-      SELECT pts FROM account_sync_states WHERE account_id = ${accountId}
+      SELECT pts, pruned_through_pts FROM account_sync_states WHERE account_id = ${accountId}
     ), page AS MATERIALIZED (
       SELECT *
       FROM account_events
@@ -2031,10 +2030,10 @@ export async function getDifference(
              ELSE d.title
            END AS dialog_title,
            profile_payload.profiles,
-           page_state.pts AS state_pts
-    FROM page ae
+           page_state.pts AS state_pts, page_state.pruned_through_pts
+    FROM page_state
     CROSS JOIN profile_payload
-    CROSS JOIN page_state
+    LEFT JOIN page ae ON true
     LEFT JOIN dialogs d ON d.id = ae.dialog_id
     LEFT JOIN direct_dialog_pairs pair ON pair.dialog_id = d.id
     LEFT JOIN dialog_members self
@@ -2056,9 +2055,21 @@ export async function getDifference(
     END
     ORDER BY ae.pts ASC`;
 
-  // An empty page has no row to carry the snapshot cursor; nothing newer than sincePts existed
-  // then, so the first read is still a safe cursor.
-  const statePts = rows.length ? n(rows[0].state_pts) : n(st.pts);
+  // The left join preserves the cursor even when all events have been pruned.
+  if (!rows.length) throw new SyncError("unknown account");
+  const statePts = n(rows[0].state_pts);
+  // A partial history must never advance the device past a missing event, even if a
+  // legacy retention job failed to record the floor. Each row consumes one PTS.
+  const expectedCount = Math.min(maxEvents, statePts - sincePts);
+  const pageCount = rows[0].pts == null ? 0 : rows.length;
+  if (sincePts < n(rows[0].pruned_through_pts)
+    || pageCount !== expectedCount
+    || (pageCount > 0 && rows.some((row: { pts: string | number }, i: number) => n(row.pts) !== sincePts + i + 1))) {
+    return { kind: "difference_too_long", state: { pts: statePts } };
+  }
+  if (rows[0].pts == null) {
+    return { kind: "difference", state: { pts: statePts }, updates: [], profiles: [], hasMore: false };
+  }
 
   const groupAccess = new Map<string, "active" | "revoked">();
   const accessDecisions = rows.map((event: any) => {
@@ -2091,7 +2102,7 @@ export async function getDifference(
     groupAccess.set(dialogId, state);
     return { replaceWithRevocation: state === "revoked" };
   });
-  const messageKeys: MessageKey[] = rows.flatMap((event, index) =>
+  const messageKeys: MessageKey[] = rows.flatMap((event: { msg_id: string | number | null; type: string; dialog_id: string }, index: number) =>
     event.msg_id != null && [
       "message.new", "message.edited", "message.deleted", "message.expired",
       "reaction.updated", "message.preview_updated", "poll.updated",
@@ -2345,6 +2356,17 @@ export async function startBootstrap(sql: SQL, accountId: string): Promise<Boots
   });
 }
 
+type BootstrapProfileRow = {
+  id: string; first_name: string; last_name: string; display_name: string; bio: string;
+  birthday: string | Date | null; profile_color: number; updated_at: Date;
+  profile_photo_media_id: string | null; profile_photo_revision: string | number;
+  photo_kind: string | null; photo_content_type: string | null; photo_file_name: string | null;
+  photo_file_name_key_id: string | null; photo_file_name_nonce: Uint8Array | null;
+  photo_file_name_ciphertext: Uint8Array | null; photo_byte_size: number | string | null;
+  photo_duration_ms: number | null; photo_width: number | null; photo_height: number | null;
+  photo_thumbnail_ciphertext: Uint8Array | null;
+};
+
 export type BootstrapDialog = {
   dialog_id: string; type: string; title: string | null; last_msg_id: number;
   updated_at: string; unread_count: number; revision: number; member_count: number;
@@ -2495,12 +2517,12 @@ export async function getBootstrapDialogsPage(
     );
   const dialogs: BootstrapDialog[] = [];
   for (const row of pageRows) {
-    const members = await sql`
+    const members: { account_id: string; role: string; last_read_msg_id: string | number; joined_at: Date }[] = await sql`
       SELECT account_id, role, last_read_msg_id, joined_at
       FROM dialog_members
       WHERE dialog_id = ${row.dialog_id} AND left_at IS NULL
       ORDER BY account_id`;
-    const profiles = await sql`
+    const profiles: BootstrapProfileRow[] = await sql`
       SELECT a.id, a.first_name, a.last_name, a.display_name, a.bio, a.birthday,
              a.profile_color, a.profile_photo_media_id, a.profile_photo_revision, a.updated_at,
              photo.kind AS photo_kind, photo.content_type AS photo_content_type,
@@ -2531,7 +2553,7 @@ export async function getBootstrapDialogsPage(
       ORDER BY a.id`;
     await preloadEnvelopeKeys(
       sql,
-      profiles.map((profile: any) => profile.photo_file_name_key_id).filter(Boolean).map(String),
+      profiles.map((profile) => profile.photo_file_name_key_id).filter(Boolean).map(String),
     );
     // The five-message preview is intentionally sparse. Carry the authoritative unread count
     // separately so a new device can prioritize unread dialogs without first downloading history.
@@ -2637,8 +2659,12 @@ export async function getHistory(
   if (opts.beforeMsgId !== undefined && opts.afterMsgId !== undefined) {
     throw new SyncError("history cursors are mutually exclusive");
   }
-  const limit = clamp(opts.limit ?? 50, 1, 200);
-  const maxBytes = opts.maxBytes ?? 512 * 1024;
+  const cursor = opts.beforeMsgId !== undefined ? opts.beforeMsgId : opts.afterMsgId;
+  if (cursor !== undefined && (!Number.isSafeInteger(cursor) || cursor < 0)) {
+    throw new SyncError("invalid history cursor");
+  }
+  const limit = boundedInteger(opts.limit, 50, 1, 200);
+  const maxBytes = boundedInteger(opts.maxBytes, 512 * 1024, 1, 512 * 1024);
   const rows = opts.afterMsgId !== undefined
     ? await sql`
         SELECT msg_id FROM messages
@@ -2646,7 +2672,7 @@ export async function getHistory(
           AND (state <> 'visible' OR expires_at IS NULL OR expires_at > now())
         ORDER BY msg_id ASC
         LIMIT ${limit + 1}`
-    : opts.beforeMsgId
+    : opts.beforeMsgId !== undefined
     ? await sql`
         SELECT msg_id FROM messages
         WHERE dialog_id = ${dialogId} AND msg_id < ${opts.beforeMsgId}
@@ -2692,14 +2718,20 @@ export async function getHistory(
 export async function readHistory(sql: SQL, p: {
   accountId: string; deviceId?: string; dialogId: string; maxReadMsgId: number;
 }): Promise<{ dialogId: string; maxReadMsgId: number; unreadCount: number; pushes: Push[] }> {
+  if (!Number.isSafeInteger(p.maxReadMsgId) || p.maxReadMsgId < 0) {
+    throw new SyncError("invalid read position", 400, "invalid_read_position");
+  }
   return await sql.begin(async (tx) => {
     await requireActiveAccount(tx, p.accountId);
     if (p.deviceId) await requireActiveDevice(tx, p.accountId, p.deviceId);
     const access = await lockDialogForMutation(tx, p.accountId, p.dialogId);
+    // Compare against the same locked high-water mark used for message allocation.
+    // An optimistic client cursor must never suppress unread counts for future sends.
+    const position = Math.min(p.maxReadMsgId, access.lastMsgId);
     const member = (await tx`
-      UPDATE dialog_members SET last_read_msg_id = ${p.maxReadMsgId}
+      UPDATE dialog_members SET last_read_msg_id = ${position}
       WHERE dialog_id = ${p.dialogId} AND account_id = ${p.accountId} AND left_at IS NULL
-        AND last_read_msg_id < ${p.maxReadMsgId}
+        AND last_read_msg_id < ${position}
       RETURNING last_read_msg_id`)[0];
     if (!member) {
       const current = (await tx`

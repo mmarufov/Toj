@@ -78,6 +78,11 @@ async function resetDb() {
   delete process.env.TOJ_BLIND_INDEX_ACTIVE_KEY_ID;
   await db`
     TRUNCATE
+      link_preview_cache_entries,
+      link_preview_snapshots,
+      link_preview_assets,
+      otp_risk_decisions,
+      otp_spend_reservations,
       abuse_report_actions,
       abuse_report_submission_budgets,
       abuse_reports,
@@ -1333,7 +1338,7 @@ describe("M3 cloud sync", () => {
 
     const second = await addIOSDevice(first.accountId);
     await registerPushToken(db, second.deviceId, token.toUpperCase(), "sandbox");
-    const rows = await db`
+    const rows: { id: string; push_token_hash: Uint8Array | null }[] = await db`
       SELECT id, push_token_hash FROM devices
       WHERE account_id = ${first.accountId} ORDER BY created_at`;
     expect(rows).toHaveLength(2);
@@ -1400,7 +1405,7 @@ describe("M3 cloud sync", () => {
       body: "push me",
     });
 
-    const deliveries = await db`
+    const deliveries: { device_id: string; alert: boolean; status: string }[] = await db`
       SELECT account_id, device_id, alert, status FROM push_deliveries ORDER BY alert, device_id`;
     expect(deliveries).toHaveLength(2);
     expect(deliveries.find((row) => row.device_id === alice.deviceId)).toBeUndefined();
@@ -2147,7 +2152,7 @@ describe("M3 cloud sync", () => {
       clientMutationId: crypto.randomUUID(),
       expectedEditVersion: 0,
       body: "stale overwrite",
-    })).rejects.toThrow("another device");
+    })).rejects.toMatchObject({ status: 409, code: "edit_version_conflict" });
     await expect(deleteMessage(db, {
       actorAccountId: bob.accountId,
       actorDeviceId: bob.deviceId,
@@ -2251,6 +2256,57 @@ describe("M3 cloud sync", () => {
     expect(texts).toEqual(["already committed", "committed mid-read"]);
   });
 
+  test("pruning during a difference cannot silently skip a missing event", async () => {
+    const { alice, bob, dialogId } = await makePair();
+    const send = (body: string) => sendMessage(db, {
+      senderAccountId: alice.accountId, senderDeviceId: alice.deviceId,
+      dialogId, clientMsgId: crypto.randomUUID(), body,
+    });
+    const start = await getUpdates(db, bob.accountId, 0);
+    await send("first");
+    await send("second");
+    const floor = start.state.pts + 1;
+    let pruned = false;
+    const racingDB = new Proxy(db, {
+      apply(target, _thisArg, args) {
+        const result = Reflect.apply(target, target, args);
+        if (pruned) return result;
+        pruned = true;
+        return Promise.resolve(result).then(async (rows) => {
+          await db.begin(async (tx) => {
+            await tx`DELETE FROM account_events WHERE account_id = ${bob.accountId} AND pts <= ${floor}`;
+            await tx`UPDATE account_sync_states SET pruned_through_pts = ${floor}
+                     WHERE account_id = ${bob.accountId}`;
+          });
+          return rows;
+        });
+      },
+    });
+    const result = await getDifference(racingDB, bob.accountId, start.state.pts);
+    if (result.kind !== "difference_too_long") {
+      expect(result.updates.map((u) => u.message?.text)).toEqual(["first", "second"]);
+    }
+    const after = await getDifference(db, bob.accountId, start.state.pts);
+    expect(after.kind).toBe("difference_too_long");
+  });
+
+  test("a missing event forces bootstrap even if the retention floor was not updated", async () => {
+    const { alice, bob, dialogId } = await makePair();
+    const start = (await getUpdates(db, bob.accountId, 0)).state.pts;
+    for (const body of ["first", "second"]) {
+      await sendMessage(db, {
+        senderAccountId: alice.accountId, senderDeviceId: alice.deviceId,
+        dialogId, clientMsgId: crypto.randomUUID(), body,
+      });
+    }
+    await db`DELETE FROM account_events WHERE account_id = ${bob.accountId} AND pts = ${start + 1}`;
+    expect((await getDifference(db, bob.accountId, start)).kind).toBe("difference_too_long");
+    // The surviving tail can still be read by a client that has the missing event.
+    expect((await getUpdates(db, bob.accountId, start + 1)).updates).toHaveLength(1);
+    await db`DELETE FROM account_events WHERE account_id = ${bob.accountId} AND pts > ${start}`;
+    expect((await getDifference(db, bob.accountId, start)).kind).toBe("difference_too_long");
+  });
+
   test("pruned event floor returns difference_too_long instead of a fake partial catch-up", async () => {
     const { alice, bob, dialogId } = await makePair();
     await sendMessage(db, {
@@ -2350,7 +2406,7 @@ describe("M3 cloud sync", () => {
       patch: { pinned: false },
     })).rejects.toMatchObject({ code: "idempotency_conflict", status: 409 });
 
-    const deliveries = await db`
+    const deliveries: { device_id: string; alert: boolean }[] = await db`
       SELECT device_id, alert
       FROM push_deliveries
       WHERE account_id = ${alice.accountId}
@@ -2823,6 +2879,34 @@ describe("M3 cloud sync", () => {
     expect(forwardPage.nextBeforeMsgId).toBeUndefined();
   });
 
+  test("read receipts cannot mark future messages read", async () => {
+    const { alice, bob, dialogId } = await makePair();
+    const read = (maxReadMsgId: number) => readHistory(db, { accountId: bob.accountId, dialogId, maxReadMsgId });
+    for (const id of [0.5, -1, Number.MAX_SAFE_INTEGER + 1, NaN]) {
+      await expect(read(id)).rejects.toMatchObject({ status: 400, code: "invalid_read_position" });
+    }
+    expect(await read(500)).toMatchObject({ maxReadMsgId: 0, pushes: [] });
+    const sent = await sendMessage(db, {
+      senderAccountId: alice.accountId, senderDeviceId: alice.deviceId,
+      dialogId, clientMsgId: crypto.randomUUID(), body: "still unread",
+    });
+    expect(await read(0)).toMatchObject({ maxReadMsgId: 0, unreadCount: 1 });
+    expect(await read(500)).toMatchObject({ maxReadMsgId: sent.msgId, unreadCount: 0 });
+  });
+
+  test("history validates directional cursors and honors a zero boundary", async () => {
+    const { alice, dialogId } = await makePair();
+    await sendMessage(db, {
+      senderAccountId: alice.accountId, senderDeviceId: alice.deviceId,
+      dialogId, clientMsgId: crypto.randomUUID(), body: "only message",
+    });
+    for (const opts of [{ beforeMsgId: -1 }, { afterMsgId: 0.5 }, { beforeMsgId: NaN }]) {
+      await expect(getHistory(db, alice.accountId, dialogId, opts)).rejects.toMatchObject({ status: 400 });
+    }
+    expect((await getHistory(db, alice.accountId, dialogId, { beforeMsgId: 0 })).messages).toEqual([]);
+    expect((await getHistory(db, alice.accountId, dialogId, { afterMsgId: 0, limit: 1.5 })).messages).toHaveLength(1);
+  });
+
   test("read receipts advance member state and emit sync updates", async () => {
     const { alice, bob, dialogId } = await makePair();
     const sent = await sendMessage(db, {
@@ -2884,7 +2968,7 @@ describe("M3 cloud sync", () => {
     )).rejects.toMatchObject({ status: 413 });
     await uploadMediaThumbnail(db, alice.accountId, alice.deviceId, created.mediaId, "image/jpeg", tinyJpeg());
 
-    const stored = await db`SELECT ciphertext, plain_sha256 FROM media_chunks WHERE media_id = ${created.mediaId}`;
+    const stored: { ciphertext: Uint8Array; plain_sha256: Uint8Array }[] = await db`SELECT ciphertext, plain_sha256 FROM media_chunks WHERE media_id = ${created.mediaId}`;
     expect(Buffer.concat(stored.map((row) => Buffer.from(row.ciphertext))).includes(bytes)).toBe(false);
     expect(Buffer.from(stored[0].plain_sha256).equals(createHash("sha256").update(first).digest())).toBe(false);
     const fingerprint = (await db`SELECT expected_sha256 FROM media_objects WHERE id = ${created.mediaId}`)[0];
@@ -2959,7 +3043,7 @@ describe("M3 cloud sync", () => {
     expect(await completeMediaUpload(db, alice.accountId, alice.deviceId, created.mediaId))
       .toMatchObject({ ready: true, duplicate: false });
 
-    const stored = await db`
+    const stored: { ciphertext: Uint8Array }[] = await db`
       SELECT ciphertext FROM media_chunks WHERE media_id = ${created.mediaId} ORDER BY chunk_offset`;
     expect(Buffer.concat(stored.map((row) => Buffer.from(row.ciphertext))).includes(part0)).toBe(false);
   });

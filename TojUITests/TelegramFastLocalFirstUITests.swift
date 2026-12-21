@@ -12,7 +12,7 @@ final class TelegramFastLocalFirstUITests: XCTestCase {
 
     private var app: XCUIApplication!
 
-    override func setUpWithError() throws {
+    override func setUp() async throws {
         continueAfterFailure = false
         app = XCUIApplication()
         if name.contains("testAcknowledgedSingleAttachmentCreatesOptimisticMessageBeforeNetworking") {

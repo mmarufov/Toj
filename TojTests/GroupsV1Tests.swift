@@ -129,6 +129,7 @@ final class GroupsV1Tests: XCTestCase {
             text: "Must not leave after removal",
             senderAccountId: "account-me"
         )
+        try await store.queueReadReceipt(dialogId: groupId, accountId: "account-me", maxReadMsgId: 9)
 
         try await store.applyDifference(
             DifferenceResponse(
@@ -155,6 +156,11 @@ final class GroupsV1Tests: XCTestCase {
 
         let visibleDialogs = try await store.dialogs(accountId: "account-me")
         let readyOutbox = try await store.pendingOutboxReady()
+        let receipts = try await store.pendingReadReceiptsReady()
+        XCTAssertTrue(receipts.isEmpty)
+        try await store.queueReadReceipt(dialogId: groupId, accountId: "account-me", maxReadMsgId: 10)
+        let lateReceipts = try await store.pendingReadReceiptsReady()
+        XCTAssertTrue(lateReceipts.isEmpty)
         let purgeJobs = try await store.pendingAccessPurgeJobs()
         for job in purgeJobs {
             try await store.markAccessPurgeFilesDeleted(id: job.id)

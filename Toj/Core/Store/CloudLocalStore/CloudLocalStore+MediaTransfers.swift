@@ -59,11 +59,11 @@ extension CloudLocalStore {
                 sql: "UPDATE media_transfers SET next_retry_at = NULL, last_error = NULL, terminal = 0 WHERE client_msg_id = ?",
                 arguments: [clientMsgId]
             )
-            if let dialogId { try refreshDialogSummary(db, dialogId: dialogId) }
             try db.execute(
-                sql: "UPDATE messages SET local_state = 'sending' WHERE client_msg_id = ?",
+                sql: "UPDATE messages SET local_state = 'sending' WHERE client_msg_id = ? AND msg_id IS NULL",
                 arguments: [clientMsgId]
             )
+            if let dialogId { try refreshDialogSummary(db, dialogId: dialogId) }
         }
     }
 

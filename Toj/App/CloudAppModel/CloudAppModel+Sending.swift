@@ -4,10 +4,18 @@ import UIKit
 
 extension CloudAppModel {
     func sendDraft(silent: Bool = false, deliverAfter: Date? = nil) async {
-        if let activeDialogId {
-            await presenceCoordinator.stopLocalTyping(dialogId: activeDialogId)
-        }
+        guard let dialogId = activeDialogId else { return }
         let rawText = draft
+        let mode = composerMode
+        let generation = accountSessionGeneration
+        let session = storedSession?.session
+        func stillComposing() -> Bool {
+            !Task.isCancelled && !sessionTeardownActive && generation == accountSessionGeneration
+                && storedSession?.session == session && activeDialogId == dialogId
+                && draft == rawText && composerMode == mode
+        }
+        await presenceCoordinator.stopLocalTyping(dialogId: dialogId)
+        guard stillComposing() else { return }
         let trimmedText = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         if case let .editing(messageId, _) = composerMode {
             guard !trimmedText.isEmpty else { return }
@@ -46,15 +54,17 @@ extension CloudAppModel {
             replyPreview = nil
             replyToMsgId = nil
         }
-        let mentions = activeDialogId.map {
-            resolvedMentions(in: rawText, dialogId: $0)
-        } ?? []
-        if let dialogId = activeDialogId {
-            await draftPersistenceTasks[dialogId]?.value
-        }
-        if let activeDialogId {
-            draftMentionsByDialog.removeValue(forKey: activeDialogId)
-        }
+        await draftPersistenceTasks[dialogId]?.value
+        guard stillComposing() else { return }
+        let attemptedDraft = try? await draftSyncCoordinator.currentDraft(dialogId: dialogId)
+        guard stillComposing() else { return }
+        #if DEBUG
+        guard isDemoMode || session != nil else { return }
+        #else
+        guard session != nil else { return }
+        #endif
+        let mentions = resolvedMentions(in: rawText, dialogId: dialogId)
+        let mentionTokens = draftMentionsByDialog.removeValue(forKey: dialogId)
         suppressDraftPersistence = true
         draft = ""
         suppressDraftPersistence = false
@@ -67,6 +77,9 @@ extension CloudAppModel {
         #endif
         await send(
             rawText,
+            attemptedDraft: attemptedDraft,
+            originalMode: mode,
+            mentionTokens: mentionTokens,
             replyToMsgId: replyToMsgId,
             mentions: mentions,
             silent: silent,
@@ -102,6 +115,9 @@ extension CloudAppModel {
 
     private func send(
         _ text: String,
+        attemptedDraft: LocalDraft?,
+        originalMode: ComposerMode,
+        mentionTokens: [DraftMention]?,
         replyToMsgId: Int64? = nil,
         mentions: [CloudMention] = [],
         silent: Bool = false,
@@ -113,7 +129,15 @@ extension CloudAppModel {
         timelineTopVisibleMsgId = nil
         timelineIsAtBottom = true
         let clientMsgId = UUID().uuidString.lowercased()
-        let attemptedDraft = try? await draftSyncCoordinator.currentDraft(dialogId: dialogId)
+        func restoreUnsentDraft() {
+            guard storedSession?.session.token == token, activeDialogId == dialogId,
+                  draft.isEmpty, composerMode == .text else { return }
+            suppressDraftPersistence = true
+            draftMentionsByDialog[dialogId] = mentionTokens
+            composerMode = originalMode
+            draft = text
+            suppressDraftPersistence = false
+        }
         let consumesCloudDraft = capabilities.contains(.cloudDrafts)
         let draftConsumeOperationId = attemptedDraft?.state == "active"
             ? attemptedDraft?.operationId
@@ -124,9 +148,7 @@ extension CloudAppModel {
                   isCurrentAccountOperation(context),
                   activeDialogId == dialogId else { return }
             guard capabilities.contains(.scheduledDelivery) else {
-                suppressDraftPersistence = true
-                draft = text
-                suppressDraftPersistence = false
+                restoreUnsentDraft()
                 presentNotice(
                     "Scheduled sending is unavailable",
                     message: "Your message was restored to the composer and was not queued locally."
@@ -167,13 +189,13 @@ extension CloudAppModel {
                 scheduleOutboxRetry()
             } catch {
                 guard isCurrentAccountOperation(context), activeDialogId == dialogId else { return }
-                suppressDraftPersistence = true
-                draft = text
-                suppressDraftPersistence = false
+                restoreUnsentDraft()
                 presentNotice("Message was not scheduled", message: error.localizedDescription)
             }
             return
         }
+        textSendsInFlight.insert(clientMsgId)
+        defer { textSendsInFlight.remove(clientMsgId) }
         do {
             if let localStore, let accountId = storedSession?.session.accountId {
                 _ = try await localStore.insertSending(
@@ -204,6 +226,7 @@ extension CloudAppModel {
                 ))
             }
         } catch {
+            restoreUnsentDraft()
             status = "Local send failed: \(error.localizedDescription)"
             return
         }
@@ -226,6 +249,7 @@ extension CloudAppModel {
                     replyToMsgId: replyToMsgId,
                     forwardedFromDialogId: nil,
                     forwardedFromMsgId: nil,
+                    mentions: mentions,
                     draftConsumeOperationId: consumesCloudDraft ? draftConsumeOperationId : nil,
                     silent: silent,
                     retryCount: 0,
@@ -234,6 +258,8 @@ extension CloudAppModel {
                 token: token
             )
         } catch {
+            guard !Task.isCancelled, storedSession?.session.token == token,
+                  !sessionTeardownActive else { return }
             if let apiError = error as? CloudAPIError,
                apiError.code == "invalid_reply_target",
                await recoverTextSendAfterInvalidReply(clientMsgId: clientMsgId) {
@@ -248,6 +274,9 @@ extension CloudAppModel {
                     try? await localStore.markFailed(clientMsgId: clientMsgId, retryAfter: delay)
                     scheduleOutboxRetry(after: delay)
                     publishTransportFailure(error)
+                } else if case .authenticationRequired = disposition {
+                    try? await localStore.markFailed(clientMsgId: clientMsgId, retryAfter: 30)
+                    scheduleOutboxRetry(after: 30)
                 } else {
                     try? await localStore.markFailed(clientMsgId: clientMsgId, terminal: true)
                     presentNotice("Message was not sent", message: error.localizedDescription)

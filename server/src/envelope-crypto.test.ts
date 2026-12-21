@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { checkVerification, startVerification } from "./auth";
 import { bodyAAD, open as legacyOpen, seal as legacySeal } from "./crypto";
@@ -146,47 +147,32 @@ afterAll(async () => {
 describe.serial("provider-neutral envelope encryption", () => {
   test("schema readiness rejects an invalid or missing required index", async () => {
     expect(await envelopeSchemaReadiness(db)).toEqual({ ready: true, missing: [] });
-    let incomplete: Awaited<ReturnType<typeof envelopeSchemaReadiness>> | null = null;
-    try {
-      await db.begin(async (tx) => {
-        await tx`DROP INDEX messages_body_key_migration_idx`;
-        incomplete = await envelopeSchemaReadiness(tx);
-        throw new Error("rollback readiness fixture");
-      });
-    } catch (error) {
-      expect(String(error)).toContain("rollback readiness fixture");
-    }
-    expect(incomplete?.ready).toBe(false);
-    expect(incomplete?.missing).toContain("messages_body_key_migration_idx");
+    await expect(db.begin(async (tx) => {
+      await tx`DROP INDEX messages_body_key_migration_idx`;
+      const incomplete = await envelopeSchemaReadiness(tx);
+      expect(incomplete.ready).toBe(false);
+      expect(incomplete.missing).toContain("messages_body_key_migration_idx");
+      throw new Error("rollback readiness fixture");
+    })).rejects.toThrow("rollback readiness fixture");
 
-    let disabledTrigger: Awaited<ReturnType<typeof envelopeSchemaReadiness>> | null = null;
-    try {
-      await db.begin(async (tx) => {
-        await tx`ALTER TABLE messages DISABLE TRIGGER crypto_write_fence_messages_body_key_id`;
-        disabledTrigger = await envelopeSchemaReadiness(tx);
-        throw new Error("rollback trigger fixture");
-      });
-    } catch (error) {
-      expect(String(error)).toContain("rollback trigger fixture");
-    }
-    expect(disabledTrigger?.ready).toBe(false);
-    expect(disabledTrigger?.missing).toContain("crypto_write_fence_messages_body_key_id");
+    await expect(db.begin(async (tx) => {
+      await tx`ALTER TABLE messages DISABLE TRIGGER crypto_write_fence_messages_body_key_id`;
+      const disabledTrigger = await envelopeSchemaReadiness(tx);
+      expect(disabledTrigger.ready).toBe(false);
+      expect(disabledTrigger.missing).toContain("crypto_write_fence_messages_body_key_id");
+      throw new Error("rollback trigger fixture");
+    })).rejects.toThrow("rollback trigger fixture");
 
-    let disabledReceiptTrigger: Awaited<ReturnType<typeof envelopeSchemaReadiness>> | null = null;
-    try {
-      await db.begin(async (tx) => {
-        await tx`ALTER TABLE session_rotation_receipts DISABLE TRIGGER
-          crypto_write_fence_session_rotation_receipts_response_key_id`;
-        disabledReceiptTrigger = await envelopeSchemaReadiness(tx);
-        throw new Error("rollback receipt-trigger fixture");
-      });
-    } catch (error) {
-      expect(String(error)).toContain("rollback receipt-trigger fixture");
-    }
-    expect(disabledReceiptTrigger?.ready).toBe(false);
-    expect(disabledReceiptTrigger?.missing).toContain(
-      "crypto_write_fence_session_rotation_receipts_response_key_id",
-    );
+    await expect(db.begin(async (tx) => {
+      await tx`ALTER TABLE session_rotation_receipts DISABLE TRIGGER
+        crypto_write_fence_session_rotation_receipts_response_key_id`;
+      const disabledReceiptTrigger = await envelopeSchemaReadiness(tx);
+      expect(disabledReceiptTrigger.ready).toBe(false);
+      expect(disabledReceiptTrigger.missing).toContain(
+        "crypto_write_fence_session_rotation_receipts_response_key_id",
+      );
+      throw new Error("rollback receipt-trigger fixture");
+    })).rejects.toThrow("rollback receipt-trigger fixture");
   });
 
   test("transaction batches resolve one active key only once per scope", async () => {
@@ -346,19 +332,19 @@ describe.serial("provider-neutral envelope encryption", () => {
     const writerHasFence = new Promise<void>((resolve) => { writerReady = resolve; });
     let releaseWriter!: () => void;
     const writerGate = new Promise<void>((resolve) => { releaseWriter = resolve; });
-    let writerSealed: Awaited<ReturnType<EnvelopeCrypto["seal"]>> | null = null;
     const writer = db.begin(async (tx) => {
       const writerCrypto = new EnvelopeCrypto(tx, {
         mode: "envelope",
         activeProvider: provider,
       });
-      writerSealed = await writerCrypto.seal(
+      const sealed = await writerCrypto.seal(
         scope,
         "in flight",
         Buffer.from("rotation-writer-in-flight"),
       );
       writerReady();
       await writerGate;
+      return sealed;
     });
     await writerHasFence;
 
@@ -371,7 +357,7 @@ describe.serial("provider-neutral envelope encryption", () => {
     expect(rotationFinished).toBe(false);
 
     releaseWriter();
-    await writer;
+    const writerSealed = await writer;
     const rotated = await rotation;
     expect(writerSealed?.keyId).toBe(initial.keyId);
     expect(rotated.previousKeyId).toBe(initial.keyId);
@@ -766,7 +752,7 @@ describe.serial("provider-neutral envelope encryption", () => {
 
     const child = Bun.spawn([
       process.execPath,
-      new URL("./envelope-cache-reader.fixture.ts", import.meta.url).pathname,
+      resolve(import.meta.dir, "./envelope-cache-reader.fixture.ts"),
       JSON.stringify({
         databaseURL: TEST_URL,
         accountId: account.accountId,

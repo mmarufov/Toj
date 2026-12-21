@@ -123,7 +123,8 @@ export class InfobipOTPDelivery implements OTPDelivery {
       const status = message?.status;
       if (typeof message?.messageId !== "string" || !message.messageId.trim()
         || typeof message.destination !== "string" || !/^\+?[1-9]\d{7,14}$/.test(message.destination)
-        || !Number.isInteger(status?.groupId) || !Number.isInteger(status?.id)) {
+        || !status || !Number.isInteger(status.groupId)
+        || typeof status.id !== "number" || !Number.isInteger(status.id)) {
         reason = "malformed_response";
         throw new Error(reason);
       }

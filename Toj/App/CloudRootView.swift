@@ -2502,7 +2502,7 @@ private struct CloudSettingsView: View {
             ) {
                 Button(
                     pendingLogoutItemCount > 0
-                        ? "Discard \(pendingLogoutItemCount) pending item\(pendingLogoutItemCount == 1 ? "" : "s")"
+                        ? "Discard \(pendingLogoutItemCount) pending items"
                         : "Sign out",
                     role: .destructive
                 ) { Task { await model.signOut() } }

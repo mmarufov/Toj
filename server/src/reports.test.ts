@@ -115,18 +115,13 @@ afterAll(async () => {
 describe.serial("abuse reports", () => {
   test("schema readiness requires valid operational indexes and append-only triggers", async () => {
     expect(await abuseReportSchemaReadiness(db)).toEqual({ ready: true, missing: [] });
-    let incomplete: Awaited<ReturnType<typeof abuseReportSchemaReadiness>> | null = null;
-    try {
-      await db.begin(async (tx) => {
-        await tx`DROP INDEX abuse_report_budgets_retention_idx`;
-        incomplete = await abuseReportSchemaReadiness(tx);
-        throw new Error("rollback readiness fixture");
-      });
-    } catch (error) {
-      expect(String(error)).toContain("rollback readiness fixture");
-    }
-    expect(incomplete?.ready).toBe(false);
-    expect(incomplete?.missing).toContain("abuse_report_budgets_retention_idx");
+    await expect(db.begin(async (tx) => {
+      await tx`DROP INDEX abuse_report_budgets_retention_idx`;
+      const incomplete = await abuseReportSchemaReadiness(tx);
+      expect(incomplete.ready).toBe(false);
+      expect(incomplete.missing).toContain("abuse_report_budgets_retention_idx");
+      throw new Error("rollback readiness fixture");
+    })).rejects.toThrow("rollback readiness fixture");
 
     const priorEnvironment = process.env.NODE_ENV;
     try {
