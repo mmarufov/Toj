@@ -521,8 +521,6 @@ extension CloudAppModel {
         draftSendsInFlightByDialog.removeAll()
         messageMutationsInFlight.removeAll()
         mutationTargetsBeingQueued.removeAll()
-        syncInFlight = false
-        syncAgain = false
         appliedSyncBatches = 0
         lastForegroundSyncFailure = nil
         lastSuccessfulServerContact = nil

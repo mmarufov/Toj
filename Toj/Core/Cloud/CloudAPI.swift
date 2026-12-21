@@ -722,6 +722,26 @@ nonisolated struct DifferenceResponse: Codable, Sendable {
     let profiles: [CloudProfile]?
     let hasMore: Bool?
 
+    // Never commit a cursor unless every intervening update is represented. A slice
+    // must advance, otherwise the client would keep requesting the same page.
+    func validate(since cursor: Int64) throws {
+        let invalid = DecodingError.dataCorrupted(.init(
+            codingPath: [], debugDescription: "Inconsistent difference page"
+        ))
+        guard state.pts >= cursor else { throw invalid }
+        if kind == "difference_too_long" { return }
+        let sliced = kind == "difference_slice"
+        guard sliced || kind == "difference", let updates,
+              hasMore == sliced, !sliced || !updates.isEmpty else { throw invalid }
+        var position = cursor
+        for update in updates {
+            let (next, overflow) = position.addingReportingOverflow(update.ptsCount)
+            guard update.ptsCount > 0, !overflow, update.pts == next else { throw invalid }
+            position = next
+        }
+        guard position == state.pts else { throw invalid }
+    }
+
     init(
         kind: String,
         state: State,
@@ -1730,7 +1750,7 @@ struct CloudAPI: Sendable {
         maxBytes: Int = 256 * 1_024,
         token: String
     ) async throws -> DifferenceResponse {
-        try await post(
+        let response: DifferenceResponse = try await post(
             "v1/sync/difference",
             body: DifferenceRequest(
                 sincePts: sincePts,
@@ -1740,6 +1760,8 @@ struct CloudAPI: Sendable {
             token: token,
             timeoutInterval: 20
         )
+        try response.validate(since: sincePts)
+        return response
     }
 
     func startBootstrap(token: String) async throws -> BootstrapStartResponse {

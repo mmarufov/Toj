@@ -148,8 +148,15 @@ actor CloudHintSocket {
                         guard let self else { return }
                         try await self.heartbeatLoop(on: task)
                     }
+                    // The group waits for both children when leaving scope. Cancel the socket
+                    // here so a missed pong can wake a receive blocked on a half-open link.
+                    defer {
+                        group.cancelAll()
+                        if task.closeCode == .invalid {
+                            task.cancel(with: .goingAway, reason: nil)
+                        }
+                    }
                     _ = try await group.next()
-                    group.cancelAll()
                 }
             } catch {
                 // Reconnect below.
@@ -236,7 +243,7 @@ actor CloudHintSocket {
                 if let error { continuation.finish(throwing: error) }
                 else { continuation.finish() }
             }
-            Task {
+            let timeout = Task {
                 do {
                     try await Task.sleep(for: .seconds(10))
                     continuation.finish(throwing: URLError(.timedOut))
@@ -244,6 +251,7 @@ actor CloudHintSocket {
                     // The stream already completed or its parent was cancelled.
                 }
             }
+            continuation.onTermination = { _ in timeout.cancel() }
         }
         for try await _ in stream {}
     }

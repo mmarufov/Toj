@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { $, type SQL } from "bun";
 import { expect, test } from "bun:test";
 import { startCloudServer } from "./cloud";
@@ -10,11 +11,11 @@ const sourceURL = new URL(
 );
 const adminURL = new URL(sourceURL);
 adminURL.pathname = "/postgres";
-const serverRoot = new URL("..", import.meta.url).pathname;
-const schema = new URL("./schema.sql", import.meta.url).pathname;
-const concurrentSchema = new URL("./schema-concurrent.sql", import.meta.url).pathname;
-const expand = new URL("./schema-dialog-preferences-expand.sql", import.meta.url).pathname;
-const contract = new URL("./schema-dialog-preferences-contract.sql", import.meta.url).pathname;
+const serverRoot = resolve(import.meta.dir, "..");
+const schema = resolve(import.meta.dir, "./schema.sql");
+const concurrentSchema = resolve(import.meta.dir, "./schema-concurrent.sql");
+const expand = resolve(import.meta.dir, "./schema-dialog-preferences-expand.sql");
+const contract = resolve(import.meta.dir, "./schema-dialog-preferences-contract.sql");
 
 type Fixture = {
   sql: SQL;

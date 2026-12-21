@@ -24,91 +24,87 @@ extension CloudAppModel {
     }
 
     func scheduleReadReceiptRetry() {
+        guard currentAccountOperationContext() != nil else { return }
         guard readReceiptRetryTask == nil else {
-            // A receipt can be queued after the active drain captured its database snapshot. Keep
-            // the task alive for another pass so that receipt cannot be stranded until relaunch.
+            // A receipt may arrive after the active drain captured its last page.
             readReceiptDrainRequested = true
             return
         }
-        readReceiptDrainRequested = true
         readReceiptRetryTask = Task { [weak self] in
             guard let self else { return }
+            defer { self.readReceiptRetryTask = nil }
             repeat {
                 self.readReceiptDrainRequested = false
-                await self.retryPendingReadReceipts()
-                if !self.readReceiptDrainRequested,
-                   let localStore = self.localStore,
-                   let remaining = try? await localStore.pendingReadReceiptsReady(limit: 1),
-                   !remaining.isEmpty {
-                    self.readReceiptDrainRequested = true
-                }
+                guard await self.drainReadReceipts() else { return }
             } while !Task.isCancelled && self.readReceiptDrainRequested
-            self.readReceiptRetryTask = nil
         }
     }
 
     func retryPendingReadReceipts() async {
-        guard let token = storedSession?.session.token,
-              let accountId = storedSession?.session.accountId,
-              let localStore else { return }
-        let receipts: [PendingReadReceipt]
-        do {
-            receipts = try await localStore.pendingReadReceiptsReady()
-        } catch {
-            return
-        }
+        guard !Task.isCancelled else { return }
+        scheduleReadReceiptRetry()
+        await readReceiptRetryTask?.value
+    }
 
-        for receipt in receipts where receipt.accountId == accountId {
-            if Task.isCancelled || storedSession?.session.token != token { return }
-            do {
-                let response = try await api.markRead(
-                    dialogId: receipt.dialogId,
-                    maxReadMsgId: receipt.maxReadMsgId,
-                    token: token
-                )
-                try await localStore.markRead(
-                    dialogId: response.dialogId,
-                    accountId: accountId,
-                    maxReadMsgId: response.maxReadMsgId,
-                    exactUnreadCount: response.unreadCount
-                )
-                if response.maxReadMsgId >= receipt.maxReadMsgId {
-                    try await localStore.completeReadReceipt(
-                        dialogId: receipt.dialogId,
-                        accountId: accountId,
-                        acknowledgedMsgId: response.maxReadMsgId
-                    )
-                } else {
-                    try await localStore.failReadReceipt(
-                        dialogId: receipt.dialogId,
-                    accountId: accountId,
-                    retryAfter: 5,
-                    error: "partial acknowledgement",
-                    attemptedMsgId: receipt.maxReadMsgId
-                )
+    /// Stop on cancellation, authentication or a local write error. Re-reading a still-ready
+    /// receipt after any of those failures would create a tight loop with no possible progress.
+    private func drainReadReceipts() async -> Bool {
+        guard let context = currentAccountOperationContext() else { return false }
+        let store = context.store
+        let accountId = context.accountId
+        do {
+            while !Task.isCancelled, isCurrentAccountOperation(context) {
+                let receipts = try await store.pendingReadReceiptsReady(accountId: accountId)
+                guard !receipts.isEmpty else { return true }
+                for receipt in receipts {
+                    guard !Task.isCancelled, isCurrentAccountOperation(context) else { return false }
+                    let response: ReadResponse
+                    do {
+                        response = try await api.markRead(
+                            dialogId: receipt.dialogId,
+                            maxReadMsgId: receipt.maxReadMsgId,
+                            token: context.token
+                        )
+                    } catch {
+                        guard !Task.isCancelled, isCurrentAccountOperation(context),
+                              !(error is CancellationError),
+                              (error as? URLError)?.code != .cancelled else { return false }
+                        let disposition = cloudFailureDisposition(error)
+                        if case .authenticationRequired = disposition { return false }
+                        var delay = retryDelay(forRetryCount: receipt.retryCount + 1)
+                        if case let .transient(serverRetry) = disposition, let serverRetry {
+                            delay = max(1, serverRetry)
+                        }
+                        try await store.failReadReceipt(
+                            dialogId: receipt.dialogId, accountId: accountId, retryAfter: delay,
+                            error: error.localizedDescription, attemptedMsgId: receipt.maxReadMsgId
+                        )
+                        BackgroundRuntimeCoordinator.shared.scheduleAppRefresh(
+                            earliestBeginDate: Date(timeIntervalSinceNow: delay)
+                        )
+                        continue
+                    }
+                    guard !Task.isCancelled, isCurrentAccountOperation(context),
+                          response.dialogId == receipt.dialogId else { return false }
+                    if response.maxReadMsgId >= receipt.maxReadMsgId {
+                        try await store.completeReadReceipt(
+                            dialogId: receipt.dialogId,
+                            accountId: accountId,
+                            acknowledgedMsgId: response.maxReadMsgId,
+                            exactUnreadCount: response.unreadCount
+                        )
+                    } else {
+                        try await store.failReadReceipt(
+                            dialogId: receipt.dialogId, accountId: accountId, retryAfter: 5,
+                            error: "partial acknowledgement", attemptedMsgId: receipt.maxReadMsgId
+                        )
+                    }
                 }
-            } catch is CancellationError {
-                return
-            } catch {
-                if case .authenticationRequired = cloudFailureDisposition(error) { return }
-                let retryAfter: TimeInterval
-                if case let .transient(serverRetry) = cloudFailureDisposition(error) {
-                    retryAfter = serverRetry ?? retryDelay(forRetryCount: receipt.retryCount + 1)
-                } else {
-                    retryAfter = retryDelay(forRetryCount: receipt.retryCount + 1)
-                }
-                try? await localStore.failReadReceipt(
-                    dialogId: receipt.dialogId,
-                    accountId: accountId,
-                    retryAfter: retryAfter,
-                    error: error.localizedDescription,
-                    attemptedMsgId: receipt.maxReadMsgId
-                )
-                BackgroundRuntimeCoordinator.shared.scheduleAppRefresh(
-                    earliestBeginDate: Date(timeIntervalSinceNow: retryAfter)
-                )
             }
+        } catch {
+            if isCurrentAccountOperation(context) { status = "Could not save read position" }
         }
+        return false
     }
 
     private func retryPendingProfilePhotoCommit() async {
@@ -199,16 +195,20 @@ extension CloudAppModel {
             await retryPendingProfilePhotoCommit()
             guard !outboxDrainHalted, isCurrentAccountOperation(context) else { return }
             await retryPendingGroupCreations(token: token, localStore: localStore)
-            guard !outboxDrainHalted else { return }
+            guard !outboxDrainHalted, isCurrentAccountOperation(context) else { return }
             await retryPendingGroupMutations()
-            guard !outboxDrainHalted else { return }
+            guard !outboxDrainHalted, isCurrentAccountOperation(context) else { return }
             await retryPendingDialogPreferences()
-            guard !outboxDrainHalted else { return }
+            guard !outboxDrainHalted, isCurrentAccountOperation(context) else { return }
+            await retryPendingMessageMutations()
+            guard !outboxDrainHalted, isCurrentAccountOperation(context) else { return }
             let items = try await localStore.pendingOutboxReady(
                 includeCloudDraftDependencies: capabilities.contains(.cloudDrafts)
             )
             for item in items {
-                try Task.checkCancellation()
+                guard !Task.isCancelled, isCurrentAccountOperation(context) else { return }
+                guard textSendsInFlight.insert(item.clientMsgId).inserted else { continue }
+                defer { textSendsInFlight.remove(item.clientMsgId) }
                 if item.draftConsumeOperationId != nil {
                     let result = await draftSyncCoordinator.flush(
                         dialogId: item.dialogId,
@@ -218,7 +218,7 @@ extension CloudAppModel {
                         return
                     }
                 }
-                try await localStore.markRetrying(clientMsgId: item.clientMsgId)
+                guard try await localStore.beginAutomaticRetry(item) else { continue }
                 if activeDialogId == item.dialogId {
                     await loadLocalLines(dialogId: item.dialogId)
                 }
@@ -227,6 +227,7 @@ extension CloudAppModel {
                 do {
                     try await sendOutboxItem(item, token: token)
                 } catch {
+                    guard !Task.isCancelled, isCurrentAccountOperation(context) else { return }
                     if let apiError = error as? CloudAPIError,
                        apiError.code == "invalid_reply_target",
                        await recoverTextSendAfterInvalidReply(clientMsgId: item.clientMsgId) {
@@ -679,6 +680,14 @@ extension CloudAppModel {
     }
 
     func sendOutboxItem(_ item: PendingOutboxItem, token: String) async throws {
+        guard !Task.isCancelled, storedSession?.session.token == token,
+              !sessionTeardownActive else { throw CancellationError() }
+        let generation = accountSessionGeneration
+        if let localStore {
+            guard try await localStore.isCurrentOutboxItem(item) else { return }
+            guard !Task.isCancelled, accountSessionGeneration == generation,
+                  storedSession?.session.token == token, !sessionTeardownActive else { throw CancellationError() }
+        }
         let response: SendMessageResponse
         if let sourceDialogId = item.forwardedFromDialogId, let sourceMsgId = item.forwardedFromMsgId {
             response = try await api.forwardMessage(
@@ -703,6 +712,8 @@ extension CloudAppModel {
             )
         }
 
+        guard !Task.isCancelled, accountSessionGeneration == generation,
+              storedSession?.session.token == token, !sessionTeardownActive else { throw CancellationError() }
         if let localStore, let accountId = storedSession?.session.accountId {
             try await localStore.markSent(response, senderAccountId: accountId)
             if activeDialogId == response.dialogId {
@@ -721,7 +732,8 @@ extension CloudAppModel {
 
     func nextOutboxRetryDelay() async -> TimeInterval? {
         guard let localStore else { return nil }
-        let groupDelay = try? await localStore.nextPendingGroupCreationDelay()
+        let groupDelay = capabilities.contains(.groups)
+            ? try? await localStore.nextPendingGroupCreationDelay() : nil
         let textDelay = try? await localStore.nextPendingOutboxDelay(
             includeCloudDraftDependencies: capabilities.contains(.cloudDrafts)
         )
@@ -732,7 +744,8 @@ extension CloudAppModel {
             ? try? await localStore.nextMediaGroupSendDelay()
             : nil
         let mutationDelay = try? await localStore.nextMessageMutationDelay()
-        let groupMutationDelay = try? await localStore.nextPendingGroupMutationDelay()
+        let groupMutationDelay = capabilities.contains(.groups)
+            ? try? await localStore.nextPendingGroupMutationDelay() : nil
         let scheduledCreateDelay: TimeInterval?
         let productivityDelay: TimeInterval?
         if let accountId = storedSession?.session.accountId {
@@ -786,15 +799,17 @@ extension CloudAppModel {
     }
 
     func upsert(_ message: CloudMessage) {
+        let mine = message.senderAccountId == storedSession?.session.accountId
+        func matches(_ line: Line) -> Bool {
+            if line.dialogId == message.dialogId, line.msgId == message.msgId { return true }
+            return line.clientMsgId == message.clientMsgId
+                && (line.senderAccountId == message.senderAccountId || (line.mine && mine))
+        }
         if message.state == "deleted_for_all" {
-            lines.removeAll {
-                $0.clientMsgId == message.clientMsgId
-                    || ($0.dialogId == message.dialogId && $0.msgId == message.msgId)
-            }
+            lines.removeAll(where: matches)
             return
         }
-        let mine = message.senderAccountId == storedSession?.session.accountId
-        if let index = lines.firstIndex(where: { $0.clientMsgId == message.clientMsgId }) {
+        if let index = lines.firstIndex(where: matches) {
             lines[index].dialogId = message.dialogId
             lines[index].msgId = message.msgId
             lines[index].senderAccountId = message.senderAccountId
@@ -861,8 +876,10 @@ extension CloudAppModel {
     }
 
     func edit(_ line: Line, text: String) async {
+        let originalMode = composerMode
+        let originalDraft = draft
         guard
-            let localStore,
+            let context = currentAccountOperationContext(),
             let dialogId = line.dialogId,
             let msgId = line.msgId
         else { return }
@@ -871,7 +888,7 @@ extension CloudAppModel {
         defer { mutationTargetsBeingQueued.remove(targetKey) }
         do {
             let mutationId = UUID().uuidString.lowercased()
-            try await localStore.enqueueMessageMutation(
+            try await context.store.enqueueMessageMutation(
                 clientMutationId: mutationId,
                 operation: "edit",
                 dialogId: dialogId,
@@ -879,14 +896,15 @@ extension CloudAppModel {
                 body: text,
                 expectedEditVersion: line.editVersion
             )
-            restoreUnderlyingDraftComposer()
+            guard isCurrentAccountOperation(context) else { return }
+            scheduleOutboxRetry()
+            guard activeDialogId == dialogId else { return }
+            if draft == originalDraft, composerMode == originalMode {
+                restoreUnderlyingDraftComposer()
+            }
             await loadLocalLines(dialogId: dialogId)
-            await processMessageMutation(PendingMessageMutation(
-                clientMutationId: mutationId, operation: "edit", dialogId: dialogId,
-                msgId: msgId, body: text, expectedEditVersion: line.editVersion,
-                emoji: nil, retryCount: 0, nextRetryAt: nil, lastError: nil
-            ))
         } catch {
+            guard isCurrentAccountOperation(context) else { return }
             status = "Edit failed: \(error.localizedDescription)"
             presentNotice("Could not edit message", message: error.localizedDescription)
         }

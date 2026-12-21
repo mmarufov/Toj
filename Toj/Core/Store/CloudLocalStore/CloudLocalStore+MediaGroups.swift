@@ -560,14 +560,15 @@ extension CloudLocalStore {
         attemptedOperationId: String?
     ) throws {
         try dbQueue.write { db in
-            for message in response.messages {
-                try upsertMessage(db, message: message, localState: "sent", refreshSummaries: false)
-            }
+            guard try !Self.isDialogRevoked(db, dialogId: response.dialogId) else { return }
             guard let group = try Row.fetchOne(
                 db,
                 sql: "SELECT payload_json FROM pending_media_group_sends WHERE client_group_id = ?",
                 arguments: [response.clientGroupId]
             ), let payloadJSON: String = group["payload_json"] else { return }
+            for message in response.messages {
+                try upsertMessage(db, message: message, localState: "sent", refreshSummaries: false)
+            }
             try db.execute(
                 sql: """
                 INSERT INTO pending_media_group_cleanup (

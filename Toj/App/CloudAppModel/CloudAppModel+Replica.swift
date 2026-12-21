@@ -78,7 +78,8 @@ extension CloudAppModel {
             // querying both again here caused online-only reload storms during chat opening.
         } else {
             for update in difference.updates ?? [] {
-                guard ["message.new", "message.edited", "message.deleted", "reaction.updated"].contains(update.type),
+                guard ["message.new", "message.edited", "message.deleted", "message.expired",
+                       "reaction.updated", "message.preview_updated", "poll.updated"].contains(update.type),
                       let message = update.message else { continue }
                 upsert(message)
             }
@@ -94,6 +95,7 @@ extension CloudAppModel {
         status = "Rebuilding local cache"
         func downloadPages(bootstrapToken: String, startingAt initialCursor: String?) async throws {
             var cursor = initialCursor
+            var visited = Set([initialCursor].compactMap { $0 })
             while true {
                 try Task.checkCancellation()
                 let page = try await api.getBootstrapDialogs(
@@ -103,13 +105,16 @@ extension CloudAppModel {
                     previewMessages: 5,
                     token: token
                 )
+                try Task.checkCancellation()
+                if page.hasMore {
+                    guard let next = page.nextCursor, !next.isEmpty, visited.insert(next).inserted else {
+                        throw CloudAppModelError.invalidBootstrapCursor
+                    }
+                }
                 try await localStore.applyBootstrapPage(page)
                 await enqueueArrivalMediaDownloads(page.dialogs.flatMap(\.messages), recentOnly: true)
                 guard page.hasMore else { return }
-                guard let nextCursor = page.nextCursor else {
-                    throw CloudAppModelError.invalidBootstrapCursor
-                }
-                cursor = nextCursor
+                cursor = page.nextCursor
             }
         }
 
@@ -154,6 +159,8 @@ extension CloudAppModel {
             try await downloadPages(bootstrapToken: bootstrapToken, startingAt: nil)
         }
 
+        try Task.checkCancellation()
+        guard storedSession?.session.token == token else { throw CancellationError() }
         try await localStore.finishBootstrap(accountId: accountId, pts: snapshotPts)
         pts = snapshotPts
         BackgroundRuntimeCoordinator.shared.scheduleProcessing()
@@ -301,7 +308,8 @@ extension CloudAppModel {
                     peerReadMsgId: peerReadMsgId,
                     replyPreview: replyPreview,
                     mutation: mutation,
-                    mediaTransfer: transfersByClientMessage[message.clientMsgId]
+                    mediaTransfer: message.senderAccountId == storedSession?.session.accountId
+                        ? transfersByClientMessage[message.clientMsgId] : nil
                 )
             }
             let presentationInputs = preparedLines.map {

@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 // Replays seeded SMS-pumping attacks against the real startVerification on local PostgreSQL.
 //
 //   bun run scripts/otp-fraud-replay.ts run --seeds 0-14 --shapes A,B,C,D --configs today,budget,rules \
@@ -450,7 +451,7 @@ async function run(args: string[]): Promise<void> {
   try {
     for (const database of databases) {
       await $`createdb ${database}`.quiet();
-      await $`bun run src/migrate.ts`.cwd(new URL("..", import.meta.url).pathname)
+      await $`bun run src/migrate.ts`.cwd(resolve(import.meta.dir, ".."))
         .env({ ...process.env, DATABASE_URL: `postgres://localhost:5432/${database}` }).quiet();
     }
     const children = buckets.map((bucket, index) => Bun.spawn([

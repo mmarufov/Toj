@@ -2482,24 +2482,72 @@
         }
       }
     },
-    "Discard %lld pending item%@" : {
+    "Discard %lld pending items" : {
       "localizations" : {
         "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "Discard %1$lld pending item%2$@"
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Discard %lld pending item"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Discard %lld pending items"
+                }
+              }
+            }
           }
         },
         "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Удалить ожидающие элементы: %1$lld"
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Удалить %lld неотправленный элемент"
+                }
+              },
+              "few" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Удалить %lld неотправленных элемента"
+                }
+              },
+              "many" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Удалить %lld неотправленных элементов"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Удалить %lld неотправленного элемента"
+                }
+              }
+            }
           }
         },
         "tg" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Маводи интизориро нест кардан: %1$lld"
+          "variations" : {
+            "plural" : {
+              "one" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Нест кардани %lld маводи ирсолнашуда"
+                }
+              },
+              "other" : {
+                "stringUnit" : {
+                  "state" : "translated",
+                  "value" : "Нест кардани %lld маводи ирсолнашуда"
+                }
+              }
+            }
           }
         }
       }
@@ -3843,6 +3891,22 @@
         }
       }
     },
+    "Message changed on another device" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сообщение изменено на другом устройстве"
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Паём дар дастгоҳи дигар тағйир ёфт"
+          }
+        }
+      }
+    },
     "Message deleted" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -3904,6 +3968,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Махфияти паёмҳо"
+          }
+        }
+      }
+    },
+    "Message was not changed" : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сообщение не изменено"
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Паём тағйир наёфт"
           }
         }
       }
@@ -8121,6 +8201,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Тафсилоти шумо захира карда шуд, аммо аксро нигоҳ доштан муяссар нашуд."
+          }
+        }
+      }
+    },
+    "Your edit was restored. Review it and send again." : {
+      "localizations" : {
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ваши правки восстановлены. Проверьте текст и отправьте его ещё раз."
+          }
+        },
+        "tg" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Таҳрири шумо барқарор шуд. Матнро санҷед ва дубора фиристед."
           }
         }
       }

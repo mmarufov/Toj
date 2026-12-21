@@ -337,11 +337,16 @@ function cleanLabel(value: string | undefined, maxLength: number): string | null
 }
 
 /** Issues a short-lived OTP. Production returns codes only for explicitly allowlisted beta phones. */
+// Without a delivery provider this either returns a code or rejects the request.
+export function startVerification(sql: SQL, phone: string): Promise<{ code: string; retryAfter: number }>;
+export function startVerification(
+  sql: SQL, phone: string, options?: StartVerificationOptions,
+): Promise<{ code?: string; retryAfter: number }>;
 export async function startVerification(
   sql: SQL,
   phone: string,
   options: StartVerificationOptions = {},
-): Promise<{ code?: string; retryAfter?: number }> {
+): Promise<{ code?: string; retryAfter: number }> {
   const normalizedPhone = validPhone(phone);
   const now = otpNow();
   const prefix = phonePrefix(normalizedPhone);
@@ -830,7 +835,7 @@ async function replaceRecoveryCodes(sql: SQL, accountId: string): Promise<string
 
 async function revokeOtherAccountDevices(sql: SQL, accountId: string, keepDeviceId?: string): Promise<string[]> {
   await sql`SELECT id FROM accounts WHERE id = ${accountId} FOR UPDATE`;
-  const rows = await sql`
+  const rows: { id: string }[] = await sql`
     UPDATE devices SET
       revoked_at = COALESCE(revoked_at, now()),
       push_token_hash = NULL, push_token_hash_key_id = NULL,
@@ -1369,7 +1374,7 @@ export async function fanoutProfileUpdate(
   deviceId: string,
   profile: ProfileDTO,
 ): Promise<ProfilePush[]> {
-  const recipientRows = await tx`
+  const recipientRows: { account_id: string; shared_dialog_ids: string[] }[] = await tx`
     WITH recipients AS (
       SELECT DISTINCT peer.account_id
       FROM dialog_members mine
@@ -1416,7 +1421,7 @@ export async function fanoutProfileUpdate(
     SELECT account_id FROM account_sync_states
     WHERE account_id = ANY(${tx.array(recipients, "uuid")}::uuid[])
     ORDER BY account_id FOR UPDATE`;
-  const stateRows = await tx`
+  const stateRows: { account_id: string; pts: string | number }[] = await tx`
     UPDATE account_sync_states
     SET pts = pts + 1, updated_at = now()
     WHERE account_id = ANY(${tx.array(recipients, "uuid")}::uuid[])

@@ -13,7 +13,7 @@
     "skipLibCheck": true,
     "isolatedModules": true,
     "verbatimModuleSyntax": false,
-    "strict": false
+    "strict": true
   },
   "include": ["*.ts", "src/**/*.ts", "scripts/**/*.ts", "chaos/**/*.ts"],
   "exclude": ["node_modules"]

@@ -93,8 +93,8 @@ backend can be reached through more than one entry IP.
 
 ## Backend
 
-Bun and TypeScript over PostgreSQL, in [`server/`](../server): about 60
-modules and 455 test cases. It stores messages, syncs devices, and handles
+The [backend](../server/) runs on Bun with strict TypeScript checking and
+PostgreSQL. It stores messages, syncs devices, and handles
 delivery receipts, presence and fan-out.
 
 ### Encryption at rest
@@ -152,11 +152,12 @@ The flags stay off until the release gates recorded in
 
 ## Verification
 
-CI runs four jobs on every pull request:
+The core and website workflows run five jobs on each pull request.
 
 | Job | What it checks |
 | --- | --- |
-| `server-tests` | Backend suite against a live PostgreSQL service, including cross-domain envelope writes in both canary and full envelope modes |
+| `website-tests` | Reproducible build, payload budgets, accessibility and browser tests |
+| `server-tests` | Strict type checking and the backend suite against a live PostgreSQL service, including cross-domain envelope writes in both canary and full envelope modes |
 | `ios-debug-tests` | Verifies the pinned WebRTC artifact's checksum and attestation, compiles the Release path, checks WebRTC namespace isolation and the privacy manifest, and runs the signed test suite on a simulator |
 | `sync-chaos-smoke` | A short run of the Toxiproxy fault-injection harness against the real server, checked for correctness |
 | `repository-policy-tests` | Search-table generation; shell, plist and coturn policy; SwiftPM and CocoaPods pins against reviewed revisions; every GitHub Action pinned to a full commit SHA |

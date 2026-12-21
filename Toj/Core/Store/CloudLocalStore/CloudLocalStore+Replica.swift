@@ -311,6 +311,7 @@ extension CloudLocalStore {
 
     func applyDifference(_ difference: DifferenceResponse, accountId: String) throws {
         try dbQueue.write { db in
+            try Task.checkCancellation()
             if difference.kind == "difference_too_long" {
                 // Keep the last readable replica and every durable outbox row in place while a
                 // replacement snapshot is fetched. The bootstrap merge is idempotent, so an app
@@ -445,7 +446,7 @@ extension CloudLocalStore {
                     }
                     switch update.type {
                     case "message.new", "message.edited", "message.deleted", "reaction.updated",
-                         "message.preview_updated":
+                         "message.preview_updated", "message.expired", "poll.updated":
                         guard let message = update.message else { continue }
                         let previousMessage = try Row.fetchOne(
                             db,
@@ -500,19 +501,15 @@ extension CloudLocalStore {
                             localState: "sent",
                             refreshSummaries: false
                         )
-                        // A push/difference can beat the HTTP response or arrive after a process
-                        // relaunch. Canonical client_msg_id acknowledgement owns outbox cleanup.
-                        try db.execute(
-                            sql: "DELETE FROM pending_outbox WHERE client_msg_id = ?",
-                            arguments: [message.clientMsgId]
-                        )
                         if let scheduledDeliveryId = update.scheduledDeliveryId {
                             try db.execute(
                                 sql: "DELETE FROM cloud_scheduled_deliveries WHERE schedule_id = ?",
                                 arguments: [scheduledDeliveryId]
                             )
                         }
-                        let isUnread = message.state == "visible"
+                        // A stale event cannot undo a tombstone already learned via HTTP.
+                        let previousState: String? = previousMessage?["state"]
+                        let isUnread = previousState != "deleted_for_all" && message.state == "visible"
                             && message.senderAccountId != accountId
                             && message.msgId > currentRead
                         if wasUnread != isUnread {
@@ -950,13 +947,14 @@ extension CloudLocalStore {
                 guard let json = String(data: data, encoding: .utf8) else {
                     throw CloudLocalStoreBootstrapError.invalidStagedMessage
                 }
+                let stagedId = "\(message.senderAccountId):\(message.clientMsgId)"
                 try db.execute(
                     sql: """
                     DELETE FROM bootstrap_staged_messages
                     WHERE account_id = ? AND client_msg_id = ?
                       AND (dialog_id != ? OR msg_id != ?)
                     """,
-                    arguments: [accountId, message.clientMsgId, message.dialogId, message.msgId]
+                    arguments: [accountId, stagedId, message.dialogId, message.msgId]
                 )
                 try db.execute(
                     sql: """
@@ -967,7 +965,7 @@ extension CloudLocalStore {
                       client_msg_id = excluded.client_msg_id,
                       message_json = excluded.message_json
                     """,
-                    arguments: [accountId, message.dialogId, message.msgId, message.clientMsgId, json]
+                    arguments: [accountId, message.dialogId, message.msgId, stagedId, json]
                 )
             }
         }
@@ -1222,7 +1220,8 @@ extension CloudLocalStore {
                 db,
                 sql: "SELECT client_msg_id FROM messages WHERE dialog_id = ? AND msg_id = ?",
                 arguments: [dialog.dialogId, message.msgId]
-            ), existingClientId != message.clientMsgId {
+            ), existingClientId != message.clientMsgId,
+               existingClientId != "\(message.senderAccountId):\(message.clientMsgId)" {
                 try deleteCloudMessage(
                     db,
                     dialogId: dialog.dialogId,

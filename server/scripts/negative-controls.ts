@@ -149,9 +149,9 @@ export const CONTROLS: Control[] = [
     claim: "the fan-out itself is 4 statements at any group size",
     mutation: "lock each recipient with its own statement",
     file: "src/fanout.ts",
-    find: `  const accountIds = selected.map((row: any) => String(row.account_id));
+    find: `  const accountIds = selected.map((row) => row.account_id);
 `,
-    replace: `  const accountIds = selected.map((row: any) => String(row.account_id));
+    replace: `  const accountIds = selected.map((row) => row.account_id);
   for (const id of accountIds) {
     await sql\`SELECT 1 FROM account_sync_states WHERE account_id = \${id} FOR NO KEY UPDATE\`;
   }

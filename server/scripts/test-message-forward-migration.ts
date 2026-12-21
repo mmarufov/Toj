@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { $ } from "bun";
 import { checkVerification, startVerification } from "../src/auth";
 import { makeSql } from "../src/db";
@@ -9,13 +10,14 @@ const url = process.env.MIGRATION_TEST_DATABASE_URL
   ?? "postgres://localhost:5432/toj_migration_test";
 const parsed = new URL(url);
 const databaseName = parsed.pathname.slice(1);
-if (!["localhost", "127.0.0.1", "::1"].includes(parsed.hostname)
+if (!["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname)
     || !databaseName.endsWith("_migration_test")) {
   throw new Error("migration test refuses non-local databases or names without _migration_test");
 }
 
 // A dedicated disposable database prevents production-sized DDL tests from perturbing toj_test.
-await $`createdb ${databaseName}`.nothrow().quiet();
+const admin = new URL("/postgres", parsed);
+await $`createdb --maintenance-db=${admin.toString()} ${databaseName}`.nothrow().quiet();
 const db = makeSql(url);
 await db.unsafe("DROP SCHEMA public CASCADE; CREATE SCHEMA public");
 await db.end();
@@ -81,10 +83,7 @@ await sql`
   WHERE migration_name = 'messages_is_forwarded_v1'`;
 await sql.end();
 
-const backfillIndex = new URL(
-  "../src/schema-message-forward-backfill-index.sql",
-  import.meta.url,
-).pathname;
+const backfillIndex = resolve(import.meta.dir, "../src/schema-message-forward-backfill-index.sql");
 await $`psql ${url} -v ON_ERROR_STOP=1 -f ${backfillIndex}`.quiet();
 const migrationSql = makeSql(url);
 const beforeLsn = String((await migrationSql`SELECT pg_current_wal_lsn() AS lsn`)[0].lsn);
@@ -116,7 +115,7 @@ if (runtimeMs > 30_000 || walBytes <= 0 || walBytes > 256 * 1024 * 1024) {
   throw new Error(`migration budget exceeded: runtime=${runtimeMs}ms wal=${walBytes}`);
 }
 
-const contract = new URL("../src/schema-message-forward-contract.sql", import.meta.url).pathname;
+const contract = resolve(import.meta.dir, "../src/schema-message-forward-contract.sql");
 await migrationSql.end();
 await $`psql ${url} -v ON_ERROR_STOP=1 -f ${contract}`.quiet();
 const evidenceSql = makeSql(url);

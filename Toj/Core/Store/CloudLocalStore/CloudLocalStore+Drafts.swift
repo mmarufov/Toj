@@ -908,7 +908,7 @@ extension CloudLocalStore {
                 try db.execute(
                     sql: """
                     UPDATE messages SET local_state = 'failed'
-                    WHERE client_msg_id IN (
+                    WHERE msg_id IS NULL AND (client_msg_id IN (
                       SELECT client_msg_id FROM pending_outbox
                       WHERE draft_consume_operation_id = ?
                       UNION
@@ -918,7 +918,7 @@ extension CloudLocalStore {
                     OR media_group_id IN (
                       SELECT client_group_id FROM pending_media_group_sends
                       WHERE draft_consume_operation_id = ?
-                    )
+                    ))
                     """,
                     arguments: [operationId, operationId, operationId]
                 )

@@ -52,11 +52,31 @@ extension CloudLocalStore {
         localState: String,
         refreshSummaries: Bool = true
     ) throws {
-        let previousLocalId = try String.fetchOne(
+        // The server deduplicates by sender and UUID. Older replicas have a globally
+        // unique client_msg_id, so keep the plain UUID for pending sends and use a
+        // sender-qualified storage key for collisions. The wire ID remains unchanged.
+        let qualifiedId = "\(message.senderAccountId):\(message.clientMsgId)"
+        let match = try Row.fetchOne(
             db,
-            sql: "SELECT local_id FROM messages WHERE client_msg_id = ?",
-            arguments: [message.clientMsgId]
+            sql: """
+            SELECT local_id, client_msg_id, sender_account_id, msg_id, edit_version, state
+            FROM messages WHERE client_msg_id IN (?, ?)
+            ORDER BY client_msg_id = ? DESC LIMIT 1
+            """,
+            arguments: [message.clientMsgId, qualifiedId, qualifiedId]
         )
+        let collision = match.map { ($0["sender_account_id"] as String) != message.senderAccountId } ?? false
+        let previous = collision ? nil : match
+        let storageId: String = collision ? qualifiedId : (previous?["client_msg_id"] ?? message.clientMsgId)
+        // History, sync and HTTP mutations can finish in any order. A deletion does not
+        // increment edit_version, so it must win even at the same version. Skip the related
+        // media, mentions and reactions too.
+        if let previous, message.state != "deleted_for_all" {
+            let version: Int = previous["edit_version"]
+            let state: String = previous["state"]
+            guard version <= message.editVersion, state != "deleted_for_all" else { return }
+        }
+        let previousLocalId: String? = previous?["local_id"]
         try db.execute(
             sql: """
             INSERT INTO messages (
@@ -96,7 +116,7 @@ extension CloudLocalStore {
                 message.id,
                 message.dialogId,
                 message.msgId,
-                message.clientMsgId,
+                storageId,
                 message.senderAccountId,
                 message.kind,
                 message.text,
@@ -122,6 +142,14 @@ extension CloudLocalStore {
                     .flatMap { String(data: $0, encoding: .utf8) }
             ]
         )
+        // History, bootstrap and live updates are equally authoritative when they
+        // confirm our pending send. A different sender never owns this queue entry.
+        if let previous, (previous["msg_id"] as Int64?) == nil {
+            try db.execute(
+                sql: "DELETE FROM pending_outbox WHERE client_msg_id = ? AND dialog_id = ?",
+                arguments: [storageId, message.dialogId]
+            )
+        }
         if let previousLocalId, previousLocalId != message.id {
             try db.execute(sql: "DELETE FROM message_media WHERE local_id = ?", arguments: [previousLocalId])
         }
@@ -171,12 +199,15 @@ extension CloudLocalStore {
     }
 
     static func message(from row: Row, reactions: [CloudReaction]) -> LocalMessage {
-        LocalMessage(
+        let storageId: String = row["client_msg_id"]
+        let sender: String = row["sender_account_id"]
+        let prefix = sender + ":"
+        return LocalMessage(
             localId: row["local_id"],
             dialogId: row["dialog_id"],
             msgId: row["msg_id"],
-            clientMsgId: row["client_msg_id"],
-            senderAccountId: row["sender_account_id"],
+            clientMsgId: storageId.hasPrefix(prefix) ? String(storageId.dropFirst(prefix.count)) : storageId,
+            senderAccountId: sender,
             senderDisplayName: row["sender_display_name"],
             kind: row["kind"],
             text: row["text"],

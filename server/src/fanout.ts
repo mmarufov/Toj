@@ -45,7 +45,7 @@ export async function fanoutDialogEvent(sql: SQL, options: FanoutOptions): Promi
         RETURNING account_id`
     : [];
   const unarchivedAccountIds = unarchived.map((row: any) => String(row.account_id));
-  const selected = options.recipientAccountIds
+  const selected: { account_id: string; alert: boolean }[] = options.recipientAccountIds
     ? await sql`
         SELECT dm.account_id,
                CASE WHEN ${useDialogPreferences}
@@ -82,8 +82,8 @@ export async function fanoutDialogEvent(sql: SQL, options: FanoutOptions): Promi
         ORDER BY dm.account_id`;
   if (selected.length === 0) return [];
 
-  const accountIds = selected.map((row: any) => String(row.account_id));
-  const events = await sql`
+  const accountIds = selected.map((row) => row.account_id);
+  const events: { account_id: string; pts: string | number }[] = await sql`
     WITH locked AS MATERIALIZED (
       SELECT account_id
       FROM account_sync_states
@@ -148,9 +148,9 @@ export async function fanoutDialogEvent(sql: SQL, options: FanoutOptions): Promi
     ORDER BY bumped.account_id
     RETURNING account_id, pts`;
 
-  const eventByAccount = new Map(events.map((row: any) => [String(row.account_id), n(row.pts)]));
+  const eventByAccount = new Map(events.map((row) => [row.account_id, n(row.pts)]));
   const ptsList = accountIds.map((id) => eventByAccount.get(id)!);
-  const alerts = selected.map((row: any) =>
+  const alerts = selected.map((row) =>
     options.alertRecipients === false ? false : Boolean(row.alert)
   );
   const sourceDeviceId = options.sourceDeviceId ?? null;

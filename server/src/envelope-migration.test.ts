@@ -228,7 +228,7 @@ describe.serial("envelope ciphertext migration", () => {
       expect(result.migrated).toBe(1);
     }
 
-    const keys = (await db`
+    const keys: string[] = (await db`
       SELECT phone_key_id AS key_id FROM accounts WHERE id = ${account.accountId}
       UNION ALL SELECT body_key_id FROM messages WHERE dialog_id = ${dialogId}
       UNION ALL SELECT payload_key_id FROM message_polls WHERE dialog_id = ${dialogId}

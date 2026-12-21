@@ -1482,6 +1482,49 @@ final class CloudLocalStoreTests: XCTestCase {
         )
     }
 
+    func testMutationBackoffDoesNotReorderChangesOrBlockOtherMessages() async throws {
+        let store = try makeStore()
+        for (id, msgId) in [("z", 1), ("a", 1), ("b", 2)] {
+            try await store.enqueueMessageMutation(
+                clientMutationId: id, operation: "reaction", dialogId: "chat",
+                msgId: Int64(msgId), emoji: "❤️"
+            )
+        }
+        let initial = try await store.pendingMessageMutationsReady()
+        XCTAssertEqual(initial.map(\.clientMutationId), ["z", "b"])
+        try await store.markMessageMutationFailed(
+            clientMutationId: "z", error: "offline", retryAfter: 60, terminal: false
+        )
+        let ready = try await store.pendingMessageMutationsReady()
+        XCTAssertEqual(ready.map(\.clientMutationId), ["b"])
+        try await store.completeMessageMutation(clientMutationId: "b")
+        let delay = try await store.nextMessageMutationDelay()
+        XCTAssertGreaterThan(try XCTUnwrap(delay), 0)
+        try await store.completeMessageMutation(clientMutationId: "z")
+        let remaining = try await store.pendingMessageMutationsReady()
+        XCTAssertEqual(remaining.map(\.clientMutationId), ["a"])
+    }
+
+    func testDifferencePageRequiresContiguousProgress() {
+        func page(_ kind: String, _ end: Int64, _ positions: [Int64]) -> DifferenceResponse {
+            DifferenceResponse(
+                kind: kind, state: .init(pts: end),
+                updates: positions.map { CloudUpdate(
+                    pts: $0, ptsCount: 1, type: "capability.skipped", dialogId: nil,
+                    dialogTitle: nil, message: nil, readerAccountId: nil, maxReadMsgId: nil
+                ) },
+                hasMore: kind == "difference_slice"
+            )
+        }
+        XCTAssertNoThrow(try page("difference", 3, []).validate(since: 3))
+        XCTAssertNoThrow(try page("difference_slice", 5, [4, 5]).validate(since: 3))
+        XCTAssertThrowsError(try page("difference_slice", 3, []).validate(since: 3))
+        XCTAssertThrowsError(try page("difference", 6, [4, 6]).validate(since: 3))
+        XCTAssertThrowsError(try page("difference", 6, [4, 5]).validate(since: 3))
+        XCTAssertThrowsError(try page("difference", 1, []).validate(since: 3))
+        XCTAssertThrowsError(try page("difference", 1, [1]).validate(since: Int64.max))
+    }
+
     func testPendingMutationsPersistAndTerminalFailuresDoNotLoop() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appending(path: UUID().uuidString, directoryHint: .isDirectory)
@@ -2217,6 +2260,25 @@ final class CloudLocalStoreTests: XCTestCase {
         try await store.clearPendingRevocationToken()
     }
 
+    func testCloudEndpointKeepsTLSAndIgnoresMalformedOverrides() throws {
+        let suite = "EndpointTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let endpoint = "HTTPS://example.test/cloud"
+        let active = CloudConfig.resolve(environment: ["TOJ_CLOUD_BASE_URL": endpoint], defaults: defaults)
+        XCTAssertEqual(active.wsURL().scheme, "wss")
+        XCTAssertEqual(active.wsURL().path, "/cloud/v1/ws")
+        for malformed in ["https://", "https://user@example.test", "https://example.test:65536",
+                          "https://example.test/?query=1", "https://example.test/#anchor"] {
+            let resolved = CloudConfig.resolve(environment: ["TOJ_CLOUD_BASE_URL": malformed], defaults: defaults)
+            XCTAssertEqual(resolved.baseURL, active.baseURL)
+        }
+        for host in ["[::1]", "127.0.1.1", "localhost."] {
+            let config = CloudConfig(baseURL: try XCTUnwrap(URL(string: "https://\(host):8788")))
+            XCTAssertEqual(config.validationIssue(environment: [:]), .loopbackOnPhysicalDevice)
+        }
+    }
+
     func testCloudConfigPersistsInjectedURLForManualRelaunch() throws {
         let suiteName = "CloudConfigTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -2595,6 +2657,235 @@ final class CloudLocalStoreTests: XCTestCase {
         let dialogs = try await store.dialogs(accountId: accountId)
         XCTAssertEqual(dialogs.map(\.title), ["Bob"])
         XCTAssertEqual(dialogs.map(\.lastText), ["remote reply"])
+    }
+
+    @MainActor
+    private func outboxModel(_ store: CloudLocalStore) throws -> CloudAppModel {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [CloudAPIMockURLProtocol.self]
+        let config = CloudConfig(baseURL: try XCTUnwrap(URL(string: "https://outbox.example.test")))
+        let model = CloudAppModel(
+            config: config,
+            api: CloudAPI(config: config, session: URLSession(configuration: configuration)),
+            localStore: store, useDefaultLocalStore: false
+        )
+        model.storedSession = StoredCloudSession(
+            session: CloudSession(accountId: "me", deviceId: "device", token: "token"),
+            phone: "+992900000001", displayName: "Me"
+        )
+        model.activeDialogId = "chat"
+        addTeardownBlock { CloudAPIMockURLProtocol.handler = nil }
+        return model
+    }
+
+    @MainActor
+    func testSwitchingDialogsDuringDraftPersistencePreservesTheNewComposer() async throws {
+        let store = try makeStore()
+        let model = try outboxModel(store)
+        model.suppressDraftPersistence = true
+        model.draft = "original"
+        model.draftPersistenceTasks["chat"] = Task { @MainActor in
+            model.activeDialogId = "other"
+            model.draft = "unrelated draft"
+        }
+        CloudAPIMockURLProtocol.handler = { _ in
+            XCTFail("A suspended send cannot post to a different dialog")
+            throw URLError(.notConnectedToInternet)
+        }
+        await model.sendDraft()
+        await model.draftPersistenceTasks["chat"]?.value
+        XCTAssertEqual(model.draft, "unrelated draft")
+        let remaining = try await store.pendingOutboxReady(now: Date().addingTimeInterval(60))
+        XCTAssertTrue(remaining.isEmpty)
+    }
+
+    @MainActor
+    func testRemovedAndSupersededOutboxItemsCannotBeSentFromAnOldBatch() async throws {
+        let store = try makeStore()
+        let model = try outboxModel(store)
+        CloudAPIMockURLProtocol.handler = { _ in
+            XCTFail("A captured retry lost its claim before the request started")
+            throw URLError(.notConnectedToInternet)
+        }
+        _ = try await store.insertSending(
+            dialogId: "chat", clientMsgId: "stale", text: "original", senderAccountId: "me"
+        )
+        let initial = try await store.pendingOutboxReady()
+        let stale = try XCTUnwrap(initial.first)
+        try await store.markFailed(clientMsgId: "stale", retryAfter: 60)
+        let oldClaim = try await store.beginAutomaticRetry(stale)
+        XCTAssertFalse(oldClaim)
+        try await model.sendOutboxItem(stale, token: "token")
+        let due = try await store.pendingOutboxReady()
+        XCTAssertTrue(due.isEmpty)
+        try await store.markRetrying(clientMsgId: "stale")
+        let ready = try await store.pendingOutboxReady()
+        let current = try XCTUnwrap(ready.first)
+        let claimed = try await store.beginAutomaticRetry(current)
+        XCTAssertTrue(claimed)
+        try await store.removePendingOutboxMessage(clientMsgId: "stale")
+        try await model.sendOutboxItem(current, token: "token")
+        let messages = try await store.messages(dialogId: "chat")
+        XCTAssertTrue(messages.isEmpty)
+    }
+
+    @MainActor
+    func testFirstSendAuthenticationFailureRetainsAnAutomaticRetry() async throws {
+        let store = try makeStore()
+        let model = try outboxModel(store)
+        defer { model.retryTask?.cancel() }
+        model.suppressDraftPersistence = true
+        model.draft = "retry after sign-in"
+        CloudAPIMockURLProtocol.handler = { request in
+            return (try XCTUnwrap(HTTPURLResponse(
+                url: XCTUnwrap(request.url), statusCode: 401, httpVersion: nil, headerFields: nil
+            )), Data("{}".utf8))
+        }
+        await model.sendDraft()
+        let now = try await store.pendingOutboxReady()
+        let later = try await store.pendingOutboxReady(now: Date().addingTimeInterval(60))
+        XCTAssertTrue(now.isEmpty)
+        XCTAssertEqual(later.map(\.body), ["retry after sign-in"])
+    }
+
+    @MainActor
+    func testFirstSendAndDurableRetryCarryIdenticalMentions() async throws {
+        let store = try makeStore()
+        let model = try outboxModel(store)
+        defer { model.retryTask?.cancel() }
+        model.suppressDraftPersistence = true
+        model.draft = "👋 @Ali"
+        model.draftMentionsByDialog["chat"] = [.init(accountId: "ali", token: "@Ali")]
+        let calls = LockedCounter()
+        let expected = [CloudMention(accountId: "ali", offset: 3, length: 4)]
+        CloudAPIMockURLProtocol.handler = { request in
+            let data = try XCTUnwrap(CloudAPIMockURLProtocol.bodyData(from: request))
+            struct Body: Decodable { let mentions: [CloudMention] }
+            XCTAssertEqual(try JSONDecoder().decode(Body.self, from: data).mentions, expected)
+            calls.increment()
+            throw URLError(.notConnectedToInternet)
+        }
+        await model.sendDraft()
+        XCTAssertEqual(calls.value, 1)
+        let retry = try await store.pendingOutboxReady(now: Date().addingTimeInterval(60))
+        XCTAssertEqual(retry.first?.mentions, expected)
+    }
+
+    @MainActor
+    func testReadDrainStopsOnExpiredSessionWithoutDroppingReceipt() async throws {
+        let store = try makeStore()
+        let model = try outboxModel(store)
+        try await store.queueReadReceipt(dialogId: "chat", accountId: "me", maxReadMsgId: 1)
+        let calls = LockedCounter()
+        CloudAPIMockURLProtocol.handler = { request in
+            calls.increment()
+            // Bound the regression even if a broken drain immediately sends again.
+            if calls.value > 1 { throw URLError(.timedOut) }
+            return (try XCTUnwrap(HTTPURLResponse(
+                url: XCTUnwrap(request.url), statusCode: 401, httpVersion: nil, headerFields: nil
+            )), Data("{}".utf8))
+        }
+        model.scheduleReadReceiptRetry()
+        await model.readReceiptRetryTask?.value
+        XCTAssertEqual(calls.value, 1)
+        let receipts = try await store.pendingReadReceiptsReady()
+        XCTAssertEqual(receipts.map(\.maxReadMsgId), [1])
+    }
+
+    @MainActor
+    func testOutboxActuallyRetriesDueMessageMutations() async throws {
+        let store = try makeStore()
+        let model = try outboxModel(store)
+        defer { model.retryTask?.cancel() }
+        try await store.enqueueMessageMutation(
+            clientMutationId: "change", operation: "edit", dialogId: "chat",
+            msgId: 7, body: "corrected", expectedEditVersion: 0
+        )
+        let calls = LockedCounter()
+        CloudAPIMockURLProtocol.handler = { request in
+            XCTAssertEqual(request.url?.lastPathComponent, "edit")
+            calls.increment()
+            throw URLError(.notConnectedToInternet)
+        }
+        await model.retryPendingOutbox()
+        XCTAssertEqual(calls.value, 1)
+        let mutations = try await store.messageMutations(dialogId: "chat")
+        XCTAssertEqual(mutations.first?.retryCount, 1)
+        XCTAssertNotNil(mutations.first?.nextRetryAt)
+    }
+
+    func testTwoSendersCanReuseAClientIdAcrossDifferenceAndHistory() async throws {
+        let store = try makeStore()
+        let id = UUID().uuidString.lowercased()
+        _ = try await store.insertSending(
+            dialogId: "chat", clientMsgId: id, text: "mine", senderAccountId: "me"
+        )
+        func message(_ sender: String, _ msgId: Int64, _ version: Int = 0) -> CloudMessage {
+            CloudMessage(
+                dialogId: "chat", msgId: msgId, senderAccountId: sender, clientMsgId: id,
+                kind: "text", text: sender == "me" ? "mine" : "peer \(version)",
+                editVersion: version, state: "visible", serverTs: "2026-09-01T00:00:00Z"
+            )
+        }
+        try await store.applyDifference(DifferenceResponse(
+            kind: "difference", state: .init(pts: 1),
+            updates: [CloudUpdate(
+                pts: 1, ptsCount: 1, type: "message.new", dialogId: "chat",
+                dialogTitle: "Chat", message: message("peer", 1),
+                readerAccountId: nil, maxReadMsgId: nil
+            )],
+            hasMore: false
+        ), accountId: "me")
+        let queued = try await store.pendingOutboxReady()
+        XCTAssertEqual(queued.map(\.body), ["mine"])
+        let before = try await store.messages(dialogId: "chat")
+        XCTAssertEqual(before.map(\.text), ["peer 0", "mine"])
+        try await store.applyTargetedHistoryPage(HistoryPageResponse(
+            dialogId: "chat", messages: [message("peer", 1, 1), message("me", 2)],
+            nextBeforeMsgId: nil, hasMore: false
+        ))
+        let confirmed = try await store.messages(dialogId: "chat")
+        XCTAssertEqual(confirmed.map(\.text), ["peer 1", "mine"])
+        XCTAssertEqual(confirmed.map(\.clientMsgId), [id, id])
+        let after = try await store.pendingOutboxReady()
+        XCTAssertTrue(after.isEmpty)
+    }
+
+    func testCanonicalMessagesSurviveLateRetriesAndStaleSnapshots() async throws {
+        let store = try makeStore()
+        func message(_ version: Int, deleted: Bool = false) -> CloudMessage {
+            CloudMessage(
+                dialogId: "chat", msgId: 1, senderAccountId: "me", clientMsgId: "send",
+                kind: "text", text: deleted ? "" : "version \(version)", editVersion: version,
+                state: deleted ? "deleted_for_all" : "visible", serverTs: "2026-09-01T00:00:00Z"
+            )
+        }
+        func apply(_ snapshot: CloudMessage) async throws {
+            try await store.applyTargetedHistoryPage(HistoryPageResponse(
+                dialogId: "chat", messages: [snapshot], nextBeforeMsgId: nil, hasMore: false
+            ))
+        }
+        try await apply(message(1))
+        try await store.markSent(SendMessageResponse(
+            dialogId: "chat", clientMsgId: "send", msgId: 1, senderPts: 1,
+            duplicate: false, serverTs: nil, text: "original send"
+        ), senderAccountId: "me")
+        try await store.markRetrying(clientMsgId: "send")
+        try await store.markMediaRetrying(clientMsgId: "send")
+        try await store.markMediaTerminal(clientMsgId: "send", error: "late")
+        var rows = try await store.messages(dialogId: "chat")
+        XCTAssertEqual(rows.first?.text, "version 1")
+        XCTAssertEqual(rows.first?.localState, "sent")
+        try await apply(message(0))
+        rows = try await store.messages(dialogId: "chat")
+        XCTAssertEqual(rows.first?.editVersion, 1)
+        try await apply(message(1, deleted: true))
+        try await store.applyMessageMutation(MessageMutationResponse(
+            dialogId: "chat", msgId: 1, actorPts: 2, duplicate: false, message: message(1)
+        ))
+        rows = try await store.messages(dialogId: "chat")
+        XCTAssertEqual(rows.first?.state, "deleted_for_all")
+        XCTAssertEqual(rows.first?.text, "")
     }
 
     /// On a slow link the POST can commit, the WebSocket hint can drive sync to acknowledge the
@@ -3053,6 +3344,35 @@ final class CloudLocalStoreTests: XCTestCase {
         try await store.markRead(dialogId: dialogId, accountId: accountId, maxReadMsgId: 3)
         dialogs = try await store.dialogs(accountId: accountId)
         XCTAssertEqual(dialogs.first?.unreadCount, 0)
+
+        try await store.markRead(dialogId: dialogId, accountId: accountId, maxReadMsgId: 1, exactUnreadCount: 1)
+        dialogs = try await store.dialogs(accountId: accountId)
+        XCTAssertEqual(dialogs.first?.unreadCount, 0, "An earlier server reply cannot restore a cleared badge")
+    }
+
+    func testExpiryRemovesLocalContentAndUnreadBadge() async throws {
+        let store = try makeStore()
+        for pts: Int64 in [1, 2] {
+            let expired = pts == 2
+            let message = CloudMessage(
+                dialogId: "chat", msgId: 1, senderAccountId: "peer", clientMsgId: "send",
+                kind: "text", text: expired ? "" : "temporary", editVersion: 0,
+                state: expired ? "deleted_for_all" : "visible", serverTs: "2026-09-01T00:00:00Z"
+            )
+            try await store.applyDifference(DifferenceResponse(
+                kind: "difference", state: .init(pts: pts),
+                updates: [CloudUpdate(
+                    pts: pts, ptsCount: 1, type: expired ? "message.expired" : "message.new",
+                    dialogId: "chat", dialogTitle: "Peer", message: message,
+                    readerAccountId: nil, maxReadMsgId: nil
+                )], hasMore: false
+            ), accountId: "me")
+            let rows = try await store.messages(dialogId: "chat")
+            let dialogs = try await store.dialogs(accountId: "me")
+            XCTAssertEqual(rows.first?.text, message.text)
+            XCTAssertEqual(rows.first?.state, message.state)
+            XCTAssertEqual(dialogs.first?.unreadCount, expired ? 0 : 1)
+        }
     }
 
     @MainActor

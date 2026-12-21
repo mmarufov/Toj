@@ -30,8 +30,8 @@ same ordered history.
 ## Features
 
 - **Offline-first client.** Chats, drafts and search work from local data
-  (SQLite with SQLCipher). A sent message shows up right away and is marked
-  delivered when the server acknowledges it.
+  (SQLite with SQLCipher). A sent message shows up right away. A server acknowledgement confirms
+  storage. A read receipt records how far the recipient has read.
 - **Idempotent sends.** Each message carries a client-generated ID and the
   server stores one message per ID, so retrying after a lost reply is safe.
   After a reconnect, devices fetch what they missed in order, by sequence
@@ -52,11 +52,11 @@ same ordered history.
 
 | Area | Result |
 | --- | --- |
-| Automated tests | 538 iOS and 455 backend tests on every pull request |
+| Automated tests | iOS unit and UI suites, serial PostgreSQL integration tests, and browser tests in Chromium, Firefox and WebKit |
 | Sync under network faults | 50,000 messages across 5 fault profiles: 0 lost, 0 duplicated, 0 mismatches between devices |
 | Sync re-delivery bug | Found by the fault harness in 97 of 100 runs, 0 of 100 after the fix |
 | Convergence time | 4.01 s worst-case p99 for all devices to match, with server replies dropped on purpose |
-| CI | 4 jobs per pull request; every GitHub Action pinned to a full commit SHA |
+| CI | 4 core jobs and 1 website job per pull request, with every GitHub Action pinned to a full commit SHA |
 
 Method, machine details and raw data: [docs/results/sync-chaos.md](docs/results/sync-chaos.md).
 
@@ -200,8 +200,7 @@ and please don't open a public issue.
 
 ## Status
 
-Toj is pre-launch. The app and backend are feature-complete and run on a
-private staging server. The remaining work is provisioning, infrastructure and
+Toj is pre-launch. The iPhone app connects to a private staging server. The remaining work is provisioning, infrastructure and
 testing on real mobile networks.
 
 | Area | State |
@@ -226,7 +225,7 @@ Channels, bots, payments and server-side search come after launch.
 | Requirement | Version |
 | --- | --- |
 | macOS with Xcode | 26.5+ (iOS 26 simulator runtime) |
-| CocoaPods | recent |
+| CocoaPods and GitHub CLI | `pod` and `gh` with artifact attestation support |
 | [Bun](https://bun.sh) | 1.3.11 |
 | PostgreSQL | 17.x |
 
@@ -238,6 +237,7 @@ cd Toj
 
 scripts/fetch-webrtc-xcframework.sh   # downloads the pinned WebRTC build and verifies it
 pod install
+git diff --exit-code -I '^COCOAPODS: [0-9]+\.[0-9]+\.[0-9]+$' HEAD -- Podfile.lock
 open Toj.xcworkspace                  # open the workspace (CocoaPods)
 ```
 
@@ -248,10 +248,15 @@ Scheme **`Toj Staging`** runs it against staging. See [iOS staging](docs/ios-sta
 
 ```bash
 cd server
-bun install
-createdb toj_dev && bun run migrate
-PORT=8787 bun run server.ts           # simulators reach it on 127.0.0.1
+bun install --frozen-lockfile
+createdb toj_dev
+bun run migrate
+bun run start                         # cloud API on 127.0.0.1:8788
 ```
+
+The Debug simulator uses this address unless you set `TOJ_CLOUD_BASE_URL`.
+Check the API with `curl -fsS http://127.0.0.1:8788/v1/capabilities`.
+The original development relay is available separately with `bun run relay` on port 8787.
 
 ### Run the tests
 
@@ -260,13 +265,13 @@ PORT=8787 bun run server.ts           # simulators reach it on 127.0.0.1
 xcodebuild -workspace Toj.xcworkspace -scheme Toj \
   -destination 'platform=iOS Simulator,OS=26.5,name=iPhone 17 Pro' test
 
-# Backend: real PostgreSQL, one file at a time (the suites share a database)
+# Backend from the repository root. Use a disposable database because tests reset tables.
 cd server
 createdb toj_test
-export DATABASE_URL=postgres://localhost:5432/toj_test
-bun run migrate
-find . -path ./node_modules -prune -o -name '*.test.ts' -print | sort \
-  | while read -r f; do bun test --timeout 15000 "$f" || break; done
+export TEST_DATABASE_URL=postgres://localhost:5432/toj_test
+DATABASE_URL="$TEST_DATABASE_URL" bun run migrate
+bun run typecheck
+bun run test                          # serial, stops on the first failing suite
 ```
 
 Steps to reproduce the fault-injection run are in

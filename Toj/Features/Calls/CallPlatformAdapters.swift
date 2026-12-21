@@ -407,7 +407,11 @@ extension CallKitAdapter: CXProviderDelegate {
     }
 
     nonisolated func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
-        Task { @MainActor in
+        Task { @MainActor [weak self] in
+            guard let self else {
+                action.fail()
+                return
+            }
             do {
                 let isVideo = initialKinds[action.callUUID] == .video
                 try audioSession.prepareForCall(videoEnabled: isVideo)

@@ -27,11 +27,7 @@ extension CloudAppModel {
                 dialogId: dialogId, msgId: msgId
             )
             await loadLocalLines(dialogId: dialogId)
-            await processMessageMutation(PendingMessageMutation(
-                clientMutationId: mutationId, operation: "delete", dialogId: dialogId,
-                msgId: msgId, body: nil, expectedEditVersion: nil, emoji: nil,
-                retryCount: 0, nextRetryAt: nil, lastError: nil
-            ))
+            scheduleOutboxRetry()
         } catch {
             status = "Delete failed: \(error.localizedDescription)"
             presentNotice("Could not delete message", message: error.localizedDescription)
@@ -62,11 +58,7 @@ extension CloudAppModel {
                 dialogId: dialogId, msgId: msgId, emoji: desiredReaction
             )
             await loadLocalLines(dialogId: dialogId)
-            await processMessageMutation(PendingMessageMutation(
-                clientMutationId: mutationId, operation: "reaction", dialogId: dialogId,
-                msgId: msgId, body: nil, expectedEditVersion: nil, emoji: desiredReaction,
-                retryCount: 0, nextRetryAt: nil, lastError: nil
-            ))
+            scheduleOutboxRetry()
         } catch {
             status = "Reaction failed: \(error.localizedDescription)"
             presentNotice("Could not update reaction", message: error.localizedDescription)
@@ -184,10 +176,11 @@ extension CloudAppModel {
     }
 
     func retryPendingMessageMutations() async {
-        guard let localStore else { return }
+        guard let context = currentAccountOperationContext() else { return }
         do {
-            for mutation in try await localStore.pendingMessageMutationsReady() {
+            for mutation in try await context.store.pendingMessageMutationsReady() {
                 try Task.checkCancellation()
+                guard isCurrentAccountOperation(context) else { return }
                 await processMessageMutation(mutation)
             }
         } catch is CancellationError {
@@ -197,8 +190,9 @@ extension CloudAppModel {
         }
     }
 
-    func processMessageMutation(_ mutation: PendingMessageMutation) async {
-        guard !messageMutationsInFlight.contains(mutation.clientMutationId) else { return }
+    private func processMessageMutation(_ mutation: PendingMessageMutation) async {
+        guard messageMutationsInFlight.insert(mutation.clientMutationId).inserted else { return }
+        defer { messageMutationsInFlight.remove(mutation.clientMutationId) }
         guard
             let token = storedSession?.session.token,
             let accountId = storedSession?.session.accountId,
@@ -212,8 +206,6 @@ extension CloudAppModel {
             generation: generation
         ), (try? await localStore.isDialogAccessRevoked(dialogId: mutation.dialogId)) == false
         else { return }
-        messageMutationsInFlight.insert(mutation.clientMutationId)
-        defer { messageMutationsInFlight.remove(mutation.clientMutationId) }
 
         do {
             let response: MessageMutationResponse
@@ -277,18 +269,30 @@ extension CloudAppModel {
             if let apiError = error as? CloudAPIError, apiError.status == 409 {
                 try? await localStore.completeMessageMutation(clientMutationId: mutation.clientMutationId)
                 await runCoordinatedSync(trigger: .hint)
-                if mutation.operation == "edit", let body = mutation.body {
-                    draft = body
-                    if let current = lines.first(where: { $0.msgId == mutation.msgId }) {
-                        composerMode = .editing(messageId: current.id, original: current.text)
-                    }
+                guard isCurrentSavedMessagesSession(
+                    accountId: accountId, token: token, store: localStore, generation: generation
+                ) else { return }
+                // Message IDs are scoped to one conversation. Never inject an old edit into
+                // a different chat or replace a new draft while the conflict is being resolved.
+                guard apiError.code == "edit_version_conflict",
+                      mutation.operation == "edit", let body = mutation.body,
+                      activeDialogId == mutation.dialogId, draft.isEmpty, composerMode == .text,
+                      let current = lines.first(where: {
+                          $0.dialogId == mutation.dialogId && $0.msgId == mutation.msgId && !$0.isDeleted
+                      }) else {
+                    presentNotice(String(localized: "Message was not changed"), message: apiError.message)
+                    return
                 }
-                presentNotice(
-                    "Message changed on another device",
-                    message: mutation.operation == "edit"
-                        ? "The latest message was loaded and your edit was restored. Review it and send again."
-                        : "The latest message state has been loaded."
-                )
+                beginEditing(current)
+                if case .editing = composerMode {
+                    draft = body
+                    presentNotice(
+                        String(localized: "Message changed on another device"),
+                        message: String(localized: "Your edit was restored. Review it and send again.")
+                    )
+                } else {
+                    presentNotice(String(localized: "Message was not changed"), message: apiError.message)
+                }
                 return
             }
 
@@ -322,7 +326,7 @@ extension CloudAppModel {
             case .permanent:
                 try? await localStore.completeMessageMutation(clientMutationId: mutation.clientMutationId)
                 if activeDialogId == mutation.dialogId { await loadLocalLines(dialogId: mutation.dialogId) }
-                presentNotice("Message was not changed", message: error.localizedDescription)
+                presentNotice(String(localized: "Message was not changed"), message: error.localizedDescription)
             }
         }
     }

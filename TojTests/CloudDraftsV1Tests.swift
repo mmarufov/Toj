@@ -332,6 +332,7 @@ final class CloudDraftsV1Tests: XCTestCase {
         XCTAssertTrue(reopenedPendingGroups.isEmpty)
     }
 
+    @MainActor
     func testPartialAlbumUsesStableMediaGroupIndexSlots() {
         let first = albumLine(id: "album-first", msgId: 101, index: 0, count: 3)
         let third = albumLine(id: "album-third", msgId: 103, index: 2, count: 3)
@@ -420,6 +421,34 @@ final class CloudDraftsV1Tests: XCTestCase {
             window: .initial
         )
         XCTAssertTrue(snapshotAfterRestore.timeline.messages.isEmpty)
+    }
+
+    func testLocalOnlyDraftRetriesAfterRelaunchWithoutCloudCapability() async throws {
+        let fixture = try makeStoreFixture()
+        do {
+            let store = try CloudLocalStore(path: fixture.path, key: fixture.key)
+            let draft = try await store.saveLocalDraft(
+                accountId: "me", dialogId: "chat", text: "local only",
+                replyToMsgId: 44, replyPreview: nil, mentions: []
+            )
+            _ = try await store.insertSending(
+                dialogId: "chat", clientMsgId: "offline", text: draft.text, senderAccountId: "me",
+                replyToMsgId: 44, draftConsumeOperationId: draft.operationId,
+                requiresCloudDraftSync: false
+            )
+            try await store.markFailed(clientMsgId: "offline", retryAfter: 0)
+        }
+        let store = try CloudLocalStore(path: fixture.path, key: fixture.key)
+        let ready = try await store.pendingOutboxReady(includeCloudDraftDependencies: false)
+        XCTAssertEqual(ready.map(\.body), ["local only"])
+        XCTAssertNil(ready.first?.draftConsumeOperationId)
+        let delay = try await store.nextPendingOutboxDelay(includeCloudDraftDependencies: false)
+        XCTAssertEqual(delay, 0)
+        let outcome = try await store.recoverTextSendAfterInvalidReply(clientMsgId: "offline", accountId: "me")
+        XCTAssertEqual(outcome, .restoredDraft(dialogId: "chat"))
+        let restored = try await store.loadDraft(accountId: "me", dialogId: "chat")
+        XCTAssertEqual(restored?.text, "local only")
+        XCTAssertNil(restored?.replyToMsgId)
     }
 
     func testTextInvalidReplyRestoresOnlyTheExactConsumedDraft() async throws {

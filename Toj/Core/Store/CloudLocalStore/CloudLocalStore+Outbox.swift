@@ -34,6 +34,15 @@ extension CloudLocalStore {
                 throw CloudLocalStoreAccessError.revoked
             }
             try upsertDialog(db, dialogId: dialogId, type: "direct", title: nil, lastMsgId: 0, updatedAt: nil)
+            // A previously received UUID belongs to its sender, even if this account
+            // later generates the same UUID for a new local message.
+            try db.execute(
+                sql: """
+                UPDATE messages SET client_msg_id = sender_account_id || ':' || client_msg_id
+                WHERE client_msg_id = ? AND sender_account_id <> ? AND msg_id IS NOT NULL
+                """,
+                arguments: [clientMsgId, senderAccountId]
+            )
             try db.execute(
                 sql: """
                 INSERT INTO messages (
@@ -54,6 +63,7 @@ extension CloudLocalStore {
                   mentions_json = excluded.mentions_json,
                   media_json = excluded.media_json,
                   local_state = 'sending'
+                WHERE messages.msg_id IS NULL
                 """,
                 arguments: [
                     localId, dialogId, clientMsgId, senderAccountId, kind, text, replyToMsgId,
@@ -61,6 +71,7 @@ extension CloudLocalStore {
                     forwardedFromMsgId != nil, mentionsJSON, mediaJSON
                 ]
             )
+            guard db.changesCount > 0 else { return }
             if let media {
                 try Self.upsertMessageMedia(
                     db,
@@ -75,9 +86,9 @@ extension CloudLocalStore {
                 INSERT INTO pending_outbox (
                   client_msg_id, dialog_id, body, reply_to_msg_id,
                   forwarded_from_dialog_id, forwarded_from_msg_id, mentions_json,
-                  draft_consume_operation_id, silent, next_retry_at, created_at
+                  draft_consume_operation_id, local_draft_operation_id, silent, next_retry_at, created_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
                 ON CONFLICT(client_msg_id) DO UPDATE SET
                   body = excluded.body,
                   reply_to_msg_id = excluded.reply_to_msg_id,
@@ -85,13 +96,15 @@ extension CloudLocalStore {
                   forwarded_from_msg_id = excluded.forwarded_from_msg_id,
                   mentions_json = excluded.mentions_json,
                   draft_consume_operation_id = excluded.draft_consume_operation_id,
+                  local_draft_operation_id = excluded.local_draft_operation_id,
                   silent = excluded.silent,
                   next_retry_at = excluded.next_retry_at
                 """,
                 arguments: [
                     clientMsgId, dialogId, text, replyToMsgId,
                     forwardedFromDialogId, forwardedFromMsgId, mentionsJSON,
-                    draftConsumeOperationId, silent,
+                    requiresCloudDraftSync ? draftConsumeOperationId : nil,
+                    requiresCloudDraftSync ? nil : draftConsumeOperationId, silent,
                     deliverAfter.map(Self.sqliteTimestamp)
                 ]
             )
@@ -109,7 +122,7 @@ extension CloudLocalStore {
                     WHERE account_id = ? AND dialog_id = ? AND operation_id = ?
                     """,
                     arguments: [
-                        draftConsumeOperationId, senderAccountId, dialogId,
+                        requiresCloudDraftSync ? draftConsumeOperationId : nil, senderAccountId, dialogId,
                         draftConsumeOperationId,
                     ]
                 )
@@ -154,6 +167,40 @@ extension CloudLocalStore {
         )
     }
 
+    // Recheck a captured batch after awaiting draft writes, UI refreshes or another send.
+    // Removal, an acknowledgement and a newer retry deadline all invalidate the old item.
+    func isCurrentOutboxItem(_ item: PendingOutboxItem) throws -> Bool {
+        try dbQueue.read { db in try Self.matchesPendingSend(db, item) }
+    }
+
+    private static func matchesPendingSend(_ db: Database, _ item: PendingOutboxItem) throws -> Bool {
+        guard let row = try Row.fetchOne(
+            db,
+            sql: """
+            SELECT pending.* FROM pending_outbox pending
+            JOIN messages m ON m.client_msg_id = pending.client_msg_id
+            JOIN dialogs d ON d.dialog_id = pending.dialog_id
+            WHERE pending.client_msg_id = ? AND pending.terminal = 0
+              AND m.msg_id IS NULL AND m.dialog_id = pending.dialog_id
+              AND d.access_state = 'active'
+            """,
+            arguments: [item.clientMsgId]
+        ) else { return false }
+        return Self.pendingOutboxItem(from: row) == item
+    }
+
+    func beginAutomaticRetry(_ item: PendingOutboxItem) throws -> Bool {
+        try dbQueue.write { db in
+            guard try Self.matchesPendingSend(db, item) else { return false }
+            try db.execute(
+                sql: "UPDATE messages SET local_state = 'sending' WHERE client_msg_id = ? AND msg_id IS NULL",
+                arguments: [item.clientMsgId]
+            )
+            try refreshDialogSummary(db, dialogId: item.dialogId)
+            return true
+        }
+    }
+
     func markRetrying(clientMsgId: String) throws {
         try dbQueue.write { db in
             let dialogId = try String.fetchOne(
@@ -163,7 +210,7 @@ extension CloudLocalStore {
                 sql: """
                 UPDATE messages
                 SET local_state = 'sending'
-                WHERE client_msg_id = ?
+                WHERE client_msg_id = ? AND msg_id IS NULL
                 """,
                 arguments: [clientMsgId]
             )
@@ -263,7 +310,7 @@ extension CloudLocalStore {
                 db,
                 sql: """
                 SELECT pending.dialog_id, pending.body, pending.mentions_json,
-                       pending.draft_consume_operation_id,
+                       pending.draft_consume_operation_id, pending.local_draft_operation_id,
                        draft.state AS draft_state,
                        draft.operation_id AS current_operation_id,
                        draft.consumed_operation_id
@@ -293,11 +340,14 @@ extension CloudLocalStore {
             let exactConsumedDraft = attemptedOperationId != nil
                 && currentOperationId == attemptedOperationId
                 && consumedOperationId == attemptedOperationId
-            let safeMissingShield = attemptedOperationId == nil
+            let localOperationId: String? = row["local_draft_operation_id"]
+            let exactLocalDraft = localOperationId != nil && localOperationId == currentOperationId
+                && (row["draft_state"] as String?) == "cleared" && pendingDraftOperation == nil
+            let safeMissingShield = attemptedOperationId == nil && localOperationId == nil
                 && (row["draft_state"] as String?) != "active"
                 && pendingDraftOperation == nil
 
-            if exactConsumedDraft || safeMissingShield {
+            if exactConsumedDraft || exactLocalDraft || safeMissingShield {
                 let mentions = (row["mentions_json"] as String?)
                     .flatMap { $0.data(using: .utf8) }
                     .flatMap { try? JSONDecoder().decode([CloudMention].self, from: $0) } ?? []
@@ -381,7 +431,7 @@ extension CloudLocalStore {
                 UPDATE messages
                 SET local_id = ?, dialog_id = ?, msg_id = ?, sender_account_id = ?, text = COALESCE(?, text),
                     server_ts = ?, local_state = 'sent'
-                WHERE client_msg_id = ?
+                WHERE client_msg_id = ? AND msg_id IS NULL
                 """,
                 arguments: [
                     "\(response.dialogId):\(response.msgId)",
@@ -393,7 +443,7 @@ extension CloudLocalStore {
                     response.clientMsgId
                 ]
             )
-            if let previousLocalId {
+            if db.changesCount > 0, let previousLocalId {
                 try db.execute(
                     sql: """
                     UPDATE message_media
@@ -477,12 +527,12 @@ extension CloudLocalStore {
                        pending_outbox.retry_count,
                        pending_outbox.next_retry_at
                 FROM pending_outbox
-                LEFT JOIN dialogs ON dialogs.dialog_id = pending_outbox.dialog_id
+                JOIN dialogs ON dialogs.dialog_id = pending_outbox.dialog_id
                 WHERE pending_outbox.terminal = 0
-                  AND COALESCE(dialogs.access_state, 'active') <> 'pending'
+                  AND dialogs.access_state = 'active'
                   AND (? OR pending_outbox.draft_consume_operation_id IS NULL)
                   AND (pending_outbox.next_retry_at IS NULL OR pending_outbox.next_retry_at <= ?)
-                ORDER BY pending_outbox.created_at ASC, pending_outbox.client_msg_id ASC
+                ORDER BY pending_outbox.created_at ASC, pending_outbox.rowid ASC
                 LIMIT ?
                 """,
                 arguments: [includeCloudDraftDependencies, nowText, limit]
@@ -559,9 +609,9 @@ extension CloudLocalStore {
                 sql: """
                 SELECT COUNT(*)
                 FROM pending_outbox
-                LEFT JOIN dialogs ON dialogs.dialog_id = pending_outbox.dialog_id
+                JOIN dialogs ON dialogs.dialog_id = pending_outbox.dialog_id
                 WHERE pending_outbox.terminal = 0
-                  AND COALESCE(dialogs.access_state, 'active') <> 'pending'
+                  AND dialogs.access_state = 'active'
                   AND (? OR pending_outbox.draft_consume_operation_id IS NULL)
                   AND (pending_outbox.next_retry_at IS NULL OR pending_outbox.next_retry_at <= ?)
                 """,
@@ -576,9 +626,9 @@ extension CloudLocalStore {
                 sql: """
                 SELECT MIN(pending_outbox.next_retry_at)
                 FROM pending_outbox
-                LEFT JOIN dialogs ON dialogs.dialog_id = pending_outbox.dialog_id
+                JOIN dialogs ON dialogs.dialog_id = pending_outbox.dialog_id
                 WHERE pending_outbox.terminal = 0
-                  AND COALESCE(dialogs.access_state, 'active') <> 'pending'
+                  AND dialogs.access_state = 'active'
                   AND (? OR pending_outbox.draft_consume_operation_id IS NULL)
                   AND pending_outbox.next_retry_at > ?
                 """,

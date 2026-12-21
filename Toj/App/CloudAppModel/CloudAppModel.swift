@@ -480,6 +480,8 @@ final class CloudAppModel {
     var offlinePaintTask: Task<Void, Never>?
     var memoryPressureTask: Task<Void, Never>?
     var retryTask: Task<Void, Never>?
+    var outboxWakeAt: Date?
+    var outboxRequestedAt: Date?
     var resendTask: Task<Void, Never>?
     var recordingTask: Task<Void, Never>?
     var composerMediaTask: Task<Void, Never>?
@@ -525,10 +527,9 @@ final class CloudAppModel {
     var preferenceMutationTasks: [UUID: Task<Void, Never>] = [:]
     var accountSessionGeneration: UInt64 = 1
     var isSessionTeardownInProgress = false
-    var syncInFlight = false
-    var syncAgain = false
     var retryInFlight = false
     var outboxDrainHalted = false
+    var textSendsInFlight: Set<String> = []
     var mediaTransfersInFlight: Set<String> = []
     var mediaGroupSendsInFlight: Set<String> = []
     var draftSendsInFlightByDialog: [String: String] = [:]

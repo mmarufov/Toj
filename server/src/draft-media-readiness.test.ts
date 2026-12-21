@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { $, type SQL } from "bun";
 import { expect, test } from "bun:test";
 import { startCloudServer } from "./cloud";
@@ -9,7 +10,7 @@ const sourceURL = new URL(
 );
 const adminURL = new URL(sourceURL);
 adminURL.pathname = "/postgres";
-const serverRoot = new URL("..", import.meta.url).pathname;
+const serverRoot = resolve(import.meta.dir, "..");
 
 async function withDisposableDatabase(
   body: (sql: SQL) => Promise<void>,

@@ -495,7 +495,7 @@ export async function expirePresenceLeases(
       ) AS claimed`)[0]?.claimed === true;
     if (!claimed) return [];
 
-    const candidates = await tx`
+    const candidates: { account_id: string }[] = await tx`
       SELECT account_id
       FROM device_presence_leases
       WHERE expires_at <= now()
@@ -504,7 +504,7 @@ export async function expirePresenceLeases(
       LIMIT ${boundedLimit}`;
     if (candidates.length === 0) return [];
     const candidateIds = candidates.map((row) => String(row.account_id));
-    const accountRows = await tx`
+    const accountRows: { id: string; status: string }[] = await tx`
       SELECT id, status FROM accounts
       WHERE id = ANY(${tx.array(candidateIds, "uuid")}::uuid[])
       ORDER BY id FOR SHARE`;
@@ -532,7 +532,7 @@ export async function expirePresenceLeases(
       SELECT account_id FROM account_presence
       WHERE account_id = ANY(${tx.array(activeIds, "uuid")}::uuid[])
       ORDER BY account_id FOR UPDATE`;
-    const updatedRows = await tx`
+    const updatedRows: { account_id: string; last_seen_at: Date; revision: string | number }[] = await tx`
       WITH expired AS (
         DELETE FROM device_presence_leases
         WHERE account_id = ANY(${tx.array(activeIds, "uuid")}::uuid[])
